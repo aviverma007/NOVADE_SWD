@@ -1109,4 +1109,42 @@ r.post('/projects/:pid/cases/archive', wrap(async (req, res) => {
   res.json({ ok: true, archived: cases.length });
 }));
 
+/* My Actions (getMyActionsCaseDefectsData): cases to confirm / complete / close, defects to rectify / complete / close / assign */
+r.get('/quality-actions', wrap(async (req, res) => {
+  const R = rights(req.user);
+  const pid = String(req.query.project || '');
+  const out = { cases: { toConfirm: [], toComplete: [], toClose: [] }, defects: { toRectify: [], toComplete: [], toClose: [], toAssign: [] } };
+  if (R.readOnly) return res.json(out);
+  const [cases, defects, projects] = await q(`
+    SELECT c.id, c.project_id, c.name, c.status, c.start_date, c.created_at, c.owner, u.block, u.level, u.name AS unit FROM nv.cases c LEFT JOIN nv.units u ON u.id=c.unit_id
+      WHERE c.is_archived=0 AND c.status IN (1,2,5) AND (@pid='' OR c.project_id=@pid);
+    SELECT d.id, d.project_id, d.case_id, d.number, d.location, d.type, d.description, d.status, d.contractor_id, d.created_at, d.target_date, u.block, u.level, u.name AS unit
+      FROM nv.defects d LEFT JOIN nv.units u ON u.id=d.unit_id WHERE d.is_archived=0 AND d.status IN (1,2,4,5) AND (@pid='' OR d.project_id=@pid);
+    SELECT id, phase, options_json FROM nv.projects;`, { pid });
+  const proj = Object.fromEntries(projects.map((x) => { let o = {}; try { o = JSON.parse(x.options_json || '{}').novadetrack || {}; } catch { /* ignore */ } return [x.id, { close: (x.phase || 0) >= 2, rect: o.useRectified === '1' }]; }));
+  const caseOk = new Set();
+  if (!R.isSubcon) cases.forEach((c) => {
+    const row = { ...c, statusLabel: defectStatusLabel(c.status, ms(c.start_date)) };
+    if (c.status === ST.NEW && R.canConfirm) out.cases.toConfirm.push(row);
+    else if (c.status === ST.WIP && R.canCompleteCase) out.cases.toComplete.push(row);
+    else if (c.status === ST.COMPLETED && R.canClose && proj[c.project_id]?.close) out.cases.toClose.push(row);
+    caseOk.add(c.id);
+  });
+  const allCases = new Set((await q(`SELECT id FROM nv.cases WHERE is_archived=0 ${pid ? 'AND project_id=@pid' : ''}`, { pid })).map((x) => x.id));
+  const canAssign = R.canConfirm && R.canComplete;
+  defects.forEach((d) => {
+    if (R.isSubcon && !isAssignee({ contractorid: d.contractor_id || '' }, req.user)) return;
+    if (!R.isSubcon && d.case_id && !allCases.has(d.case_id)) return;
+    const row = { ...d, statusLabel: defectStatusLabel(d.status) };
+    const pr = proj[d.project_id] || {};
+    const canRectify = pr.rect && R.canComplete && R.isSubcon;
+    if ([ST.NEW, ST.WIP].includes(d.status) && canAssign && !d.contractor_id) out.defects.toAssign.push(row);
+    if (canRectify && d.status === ST.WIP) out.defects.toRectify.push(row);
+    else if (R.canComplete && !canRectify && d.status === ST.WIP) out.defects.toComplete.push(row);
+    else if (R.canComplete && d.status === ST.RECTIFIED && pr.rect && !R.isSubcon) out.defects.toComplete.push(row);
+    else if (R.canClose && pr.close && d.status === ST.COMPLETED) out.defects.toClose.push(row);
+  });
+  res.json(out);
+}));
+
 export default r;

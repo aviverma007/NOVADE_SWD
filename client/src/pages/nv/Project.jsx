@@ -99,21 +99,33 @@ export function ProjMyActions() {
   const { pid } = useParams();
   const nav = useNavigate();
   const [tab, setTab] = useState('all');
+  const [sub, setSub] = useState(null);
   const { data } = useApi(`/my-actions?project=${pid}`, [pid]);
-  usePageChrome({ tabs: [{ key: 'all', label: 'All' }, { key: 'cases', label: 'Cases' }, { key: 'defects', label: 'Defects' }, { key: 'forms', label: 'Forms' }], tab, onTab: setTab }, [tab]);
+  const qa = useApi(`/quality-actions?project=${pid}`, [pid]);
+  usePageChrome({ tabs: [{ key: 'all', label: 'All' }, { key: 'cases', label: 'Cases' }, { key: 'defects', label: 'Defects' }, { key: 'forms', label: 'Forms' }], tab, onTab: (t) => { setTab(t); setSub(null); } }, [tab]);
   const drafts = (data || []).filter((r) => r.kind === 'draft').length;
   const action = (data || []).filter((r) => r.kind === 'approve').length;
+  const C = qa.data?.cases || {}; const D = qa.data?.defects || {};
+  const N = (list, go) => <b className={list?.length ? '' : 'zero'} onClick={go}>{list?.length || 0}</b>;
+  const box = (label, list, t, k) => <div onClick={() => { setTab(t); setSub(k); }}>{label}{N(list)}</div>;
+  const caseRows = sub && tab === 'cases' ? C[sub] : [...(C.toConfirm || []), ...(C.toComplete || []), ...(C.toClose || [])];
+  const defRows = sub && tab === 'defects' ? D[sub] : [...new Map([...(D.toRectify || []), ...(D.toComplete || []), ...(D.toClose || []), ...(D.toAssign || [])].map((x) => [x.id, x])).values()];
+  const SUBS = { toConfirm: 'To Confirm', toComplete: 'To Complete', toClose: 'To Close', toRectify: 'To Rectify', toAssign: 'To Assign' };
   return (
     <>
       <Cap pid={pid} />
       {tab === 'all' && <>
         <div className="nv-title">My Actions</div>
-        <div className="ar-label">CASES</div><div className="ar-row"><div>To Confirm<b className="zero">0</b></div><div>To Complete<b className="zero">0</b></div><div>To Close<b className="zero">0</b></div></div>
-        <div className="ar-label">DEFECTS</div><div className="ar-row"><div>To Complete<b className="zero">0</b></div><div>To Close<b className="zero">0</b></div><div>To Assign<b className="zero">0</b></div></div>
+        <div className="ar-label">CASES</div><div className="ar-row">{box('To Confirm', C.toConfirm, 'cases', 'toConfirm')}{box('To Complete', C.toComplete, 'cases', 'toComplete')}{box('To Close', C.toClose, 'cases', 'toClose')}</div>
+        <div className="ar-label">DEFECTS</div><div className="ar-row">{D.toRectify?.length > 0 && box('To Rectify', D.toRectify, 'defects', 'toRectify')}{box('To Complete', D.toComplete, 'defects', 'toComplete')}{box('To Close', D.toClose, 'defects', 'toClose')}{box('To Assign', D.toAssign, 'defects', 'toAssign')}</div>
         <div className="ar-label">FORMS</div><div className="ar-row"><div onClick={() => setTab('forms')}>Drafts To Submit<b className={drafts ? '' : 'zero'}>{drafts}</b></div><div onClick={() => setTab('forms')}>Action Required<b className={action ? '' : 'zero'}>{action}</b></div></div>
       </>}
-      {tab === 'cases' && <><div className="nv-title">Cases (All)</div><div className="nv-empty">No Cases</div></>}
-      {tab === 'defects' && <><div className="nv-title">Defects (All)</div><div className="nv-empty">No Defects</div></>}
+      {tab === 'cases' && <><div className="nv-title">Cases ({sub ? SUBS[sub] : 'All'})</div>
+        <NvTable rows={caseRows} total={caseRows?.length} onPage={() => {}} onRow={(r) => nav(`/cases/${r.id}`)}
+          columns={[{ key: 'block', label: 'Cluster' }, { key: 'level', label: 'Floor' }, { key: 'unit', label: 'Plot' }, { key: 'name', label: 'Case Number' }, { key: 'statusLabel', label: 'Status' }, { key: 'owner', label: 'Lodged by' }, { key: 'created_at', label: 'Lodge Date', render: (r) => d8(r.created_at) }]} /></>}
+      {tab === 'defects' && <><div className="nv-title">Defects ({sub ? SUBS[sub] : 'All'})</div>
+        <NvTable rows={defRows} total={defRows?.length} onPage={() => {}} onRow={(r) => nav(`/defects/${r.id}`)}
+          columns={[{ key: 'block', label: 'Cluster' }, { key: 'level', label: 'Floor' }, { key: 'unit', label: 'Plot' }, { key: 'number', label: 'Defect ID' }, { key: 'location', label: 'Location' }, { key: 'type', label: 'Type' }, { key: 'description', label: 'Description' }, { key: 'statusLabel', label: 'Status' }, { key: 'target_date', label: 'Target Date', render: (r) => d8(r.target_date) }]} /></>}
       {tab === 'forms' && <><div className="nv-title">Forms (All)</div>
         <NvTable rows={data} total={data?.length} onPage={() => {}} onRow={(r) => nav(`/forms/${r.id}`)}
           columns={[{ key: 'form_no', label: 'Name' }, { key: 'block', label: 'Cluster' }, { key: 'level', label: 'Floor' }, { key: 'unit_name', label: 'Plot' }, { key: 'template_name', label: 'Template Name' }, { key: 'status_name', label: 'Status' }, { key: 'created_at', label: 'Creation Date', render: (r) => d8(r.created_at) }]} /></>}

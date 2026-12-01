@@ -115,7 +115,7 @@ async function allPeople() {
   const rows = raw.map((r) => { try { return JSON.parse(r.data_json); } catch { return null; } }).filter(Boolean)
     .map((x) => ({ id: x.id, name: x.name, username: x.username || x.name, email: x.email || '', company: x.companyid || '',
       groups: String(x.flexgroupids || '').split('|').filter(Boolean), projects: String(x.projectids || '').split('|'),
-      active: !x.delisted && String(x.status ?? '1') !== '0' }));
+      active: !Number(x.delisted || 0) && !!x.userid }));   // Novade notifies people who have a login
   peopleCache = { at: Date.now(), rows };
   return rows;
 }
