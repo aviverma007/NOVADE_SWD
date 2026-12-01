@@ -453,3 +453,17 @@ a.chip:hover { text-decoration: none; background: #eef1f6; }
 .cc-list input[type=text], .cc-list input:not([type]) { width: 100%; box-sizing: border-box; padding: 6px; margin-bottom: 4px; border: 1px solid var(--line); border-radius: 6px; }
 .cc-list label { display: flex; gap: 6px; padding: 4px; font-size: 13px; cursor: pointer; } .cc-list label:hover { background: #f1f1f1; }
 .unit-top .fv-actions .nv-btn:disabled { opacity: .6; }
+/* dashboard designer boards */
+.dd-section { margin-bottom: 26px; }
+.dd-filters { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 6px 0 10px; align-items: center; }
+.dd-filter { position: relative; display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.dd-filter .lb { font-weight: 600; color: var(--ink-2); }
+.dd-filter input[type=date] { padding: 5px 6px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+.dd-btn { border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 5px 10px; cursor: pointer; font: inherit; min-width: 110px; text-align: left; }
+.dd-filter .cc-list { min-width: 260px; }
+.dd-inds { display: flex; gap: 12px; flex-wrap: wrap; margin: 6px 0 12px; }
+.dd-ind { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 10px 16px; min-width: 170px; cursor: pointer; }
+.dd-ind .t { font-size: 12px; text-transform: uppercase; color: var(--muted); } .dd-ind b { font-size: 22px; }
+.dd-ind.on { background: #2768AF; color: #fff; } .dd-ind.on .t { color: #fff; }
+.dd-img img { max-width: 120px; max-height: 90px; }
+.dd-legend { display: flex; gap: 16px; font-size: 12px; margin-bottom: 8px; } .dd-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 5px; vertical-align: -2px; }

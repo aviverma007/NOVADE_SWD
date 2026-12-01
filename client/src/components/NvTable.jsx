@@ -71,7 +71,7 @@ function TableMenu({ columns, rows, hidden, setHidden, wide, setWide, frozen, se
 }
 
 export default function NvTable({ columns, rows, total, page = 1, onPage, onRow, sort, onSort, footer, empty = 'No Data', rowKey = 'id', error,
-  select, selected = [], onSelect, rowColor, title, pager = true, defaultSort = null, extraCount = 0 }) {
+  select, selected = [], onSelect, rowColor, customColor, title, pager = true, defaultSort = null, extraCount = 0 }) {
   const lastErr = useLastApiError();
   const [hidden, setHidden] = useState([]);
   const [wide, setWide] = useState(true);
@@ -123,7 +123,7 @@ export default function NvTable({ columns, rows, total, page = 1, onPage, onRow,
             const color = rowColor?.(r);
             return (
               <tr key={k} onClick={() => onRow && onRow(r)} style={onRow ? undefined : { cursor: 'default' }}>
-                {rowColor && <td className="pri"><span className={color ? `pri-${color}` : ''} /></td>}
+                {rowColor && <td className="pri"><span className={color ? `pri-${color}` : ''} style={color === 'custom' && customColor ? { background: customColor(r) } : undefined} /></td>}
                 {select && <td className="chk" onClick={(e) => e.stopPropagation()}>
                   <input type="checkbox" checked={selected.includes(k)} onChange={() => onSelect?.(selected.includes(k) ? selected.filter((x) => x !== k) : [...selected, k])} /></td>}
                 {cols.map((c) => <td key={c.key} className={c.align === 'r' ? 'r' : ''}>{c.render ? c.render(r) : (r[c.key] ?? '')}</td>)}

@@ -9,6 +9,7 @@ import { api, n, qs, session, can } from '../../api.js';
 import { downloadXlsx, pickSheet } from '../../components/excel.js';
 import NvTable, { d8, d8t, exportCsv } from '../../components/NvTable.jsx';
 import { Blocks, useScreen } from '../../components/NvBlocks.jsx';
+import Board from './Board.jsx';
 
 const COLORS = ['#3d6fd6', '#e0a526', '#2f9e6f', '#d64545', '#8e6cd6', '#2bb3c0', '#9aa4b2', '#f07b3f'];
 const useProject = (pid) => useApi(`/projects/${pid}`, [pid]).data?.project;
@@ -91,48 +92,6 @@ function Expandable({ title, rows, k, inner }) {
     </>
   );
   return inner ? body : <div className="nv-card">{body}</div>;
-}
-
-/* project dashboards (Finishes Tracker, Task Progress, QNCR, Finishes/MEP/MIR dashboards) */
-function Board({ pid, bid }) {
-  const nav = useNavigate();
-  const [f, setF] = useState({});
-  const [pg, setPg] = useState(1);
-  const df = useDebounced(f, 400);
-  const { data } = useApi(`/projects/${pid}/boards/${bid}${qs({ ...df, page: pg })}`, [pid, bid, df, pg]);
-  const kind = data?.kind;
-  const ncrMap = useMemo(() => {
-    const m = {};
-    (data?.ncr || []).forEach((x) => { (m[x.form_id] = m[x.form_id] || {})[x.label] = x.value; });
-    return m;
-  }, [data]);
-  const pick = (id, re) => { const o = ncrMap[id] || {}; const k = Object.keys(o).find((l) => re.test(l)); return k ? o[k] : ''; };
-  const set = (k) => (e) => { setPg(1); setF((x) => ({ ...x, [k]: e.target.value })); };
-  const cols = kind === 'progress'
-    ? [{ key: 'template_name', label: 'Template' }, { key: 'latest_approval', label: 'Latest Approval Date', render: (r) => d8t(r.latest_approval) }, { key: 'creator', label: 'Creator' }, { key: 'created_at', label: 'Creation Date', render: (r) => d8(r.created_at) }, { key: 'status_name', label: 'Status' }, { key: 'form_no', label: 'Form Number' }]
-    : kind === 'ncr'
-      ? [{ key: 'block', label: 'Block' }, { key: 'level', label: 'Level' }, { key: 'unit_name', label: 'Unit' }, { key: 'template_name', label: 'Form Name' }, { key: 'form_no', label: 'Form Number' }, { key: 'created_at', label: 'Creation Date', render: (r) => d8(r.created_at) }, { key: 'creator', label: 'Creator' },
-         { key: 'desc', label: 'Description Of NC', render: (r) => pick(r.id, /Description/i) }, { key: 'rep', label: 'Repetition', render: (r) => pick(r.id, /Repetition/i) }, { key: 'con', label: 'Contractor Name', render: (r) => pick(r.id, /Contractor/i) }, { key: 'eng', label: 'SWD Engineer Name', render: (r) => pick(r.id, /Engineer/i) }, { key: 'risk', label: 'Risk Category', render: (r) => pick(r.id, /Risk/i) }, { key: 'status_name', label: 'Status' }, { key: 'clos', label: 'NCR Closure Date', render: (r) => pick(r.id, /Closure/i) }]
-      : [{ key: 'project_name', label: 'Project' }, { key: 'block', label: 'Block' }, { key: 'level', label: 'Level' }, { key: 'unit_name', label: 'Unit' }, { key: 'template_name', label: 'Form Name' }, { key: 'form_no', label: 'Form Number' }, { key: 'status_name', label: 'Status' }, { key: 'creator', label: 'Creator' }, { key: 'created_at', label: 'Creation Date', render: (r) => d8(r.created_at) }];
-  useEffect(() => { setPg(1); setF({}); }, [bid]);
-  return (
-    <>
-      <div className="kv-filter">
-        {kind !== 'progress' && <label>Block<select value={f.block || ''} onChange={set('block')}><option value="" />{(data?.blocks || []).map((b) => <option key={b}>{b}</option>)}</select></label>}
-        {kind !== 'progress' && <label>Level<select value={f.level || ''} onChange={set('level')}><option value="" />{(data?.levels || []).map((b) => <option key={b}>{b}</option>)}</select></label>}
-        {kind !== 'progress' && <label>Unit<input value={f.unit || ''} onChange={set('unit')} /></label>}
-        <label>{kind === 'progress' ? 'Template' : 'Form Name'}<input value={f.template || ''} onChange={set('template')} /></label>
-        <label>Form Number<input value={f.number || ''} onChange={set('number')} /></label>
-        <label>Status<select value={f.status || ''} onChange={set('status')}><option value="" />{(data?.statuses || []).map((b) => <option key={b}>{b}</option>)}</select></label>
-        <label>{kind === 'list' ? 'Contractor' : 'Creator'}<input value={f.creator || ''} onChange={set('creator')} /></label>
-        <label>Creation Date (From)<input type="date" value={f.from || ''} onChange={set('from')} /></label>
-        <label>Creation Date (To)<input type="date" value={f.to || ''} onChange={set('to')} /></label>
-      </div>
-      <div className="big-total">{kind === 'ncr' ? 'Number Of NCRs' : kind === 'list' ? 'Total No. Of Forms' : 'Total Number'}<b>{data ? n(data.total) : '…'}</b></div>
-      <div style={{ display: 'flex', justifyContent: 'flex-end' }}><button className="btn sm" onClick={() => exportCsv(data?.board?.name || 'dashboard', cols, data?.rows || [])}>⇩ Export page</button></div>
-      <NvTable columns={cols} rows={data?.rows} total={data?.total} page={pg} onPage={setPg} onRow={(r) => nav(`/forms/${r.id}`)} />
-    </>
-  );
 }
 
 /* ======================= My Actions (All | Cases | Defects | Forms) ======================= */

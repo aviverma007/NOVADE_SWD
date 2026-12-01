@@ -7,6 +7,7 @@ import { casesList, defectsList, assigneesList } from '../nv/lists.js';
 import { formsDashboard, formsByUnits } from '../nv/formsDashboard.js';
 import { projectFiles } from '../nv/files.js';
 import { homeForms } from '../nv/home.js';
+import { projectBoards, boardData } from '../nv/boards.js';
 
 const r = Router();
 const wrap = (fn) => (req, res, next) => fn(req, res).catch(next);
@@ -128,8 +129,7 @@ r.get('/projects/:id/overview', wrap(async (req, res) => {
       WHERE d.project_id=@id GROUP BY COALESCE(c.name, d.contractor_id) ORDER BY n DESC;
     SELECT COUNT(*) AS total, SUM(CASE WHEN status_no > 0 AND is_closed = 0 THEN 1 ELSE 0 END) AS action_required FROM nv.v_forms WHERE project_id=@id;
     SELECT TOP 15 template_name, COUNT(*) AS n FROM nv.v_forms WHERE project_id=@id GROUP BY template_name ORDER BY n DESC;`, { id });
-  const boards = await q(`SELECT d.id, d.name FROM nv.dashboards d JOIN nv.project_links l ON l.entity='dashboard' AND l.entity_id=d.id
-                          WHERE l.project_id=@id ORDER BY d.rank_no, d.name`, { id });
+  const boards = await projectBoards(id);
   res.json({ cases, casesBy, defects, defectsBy, types, assignees, forms, formsBy, boards,
              caseStatus: CASE_STATUS, defectStatus: DEFECT_STATUS });
 }));
@@ -146,6 +146,11 @@ const boardKind = (name) => {
   return { kind: 'tracker' };
 };
 r.get('/projects/:id/boards/:bid', wrap(async (req, res) => {
+  const d = await boardData(req.params.id, req.params.bid);
+  if (!d) return res.status(404).json({ error: 'Dashboard not found' });
+  res.json(d);
+}));
+r.get('/projects/:id/boards-legacy/:bid', wrap(async (req, res) => {
   const { id, bid } = req.params;
   const [b] = await q('SELECT id, name FROM nv.dashboards WHERE id=@bid', { bid });
   if (!b) return res.status(404).json({ error: 'Dashboard not found' });
