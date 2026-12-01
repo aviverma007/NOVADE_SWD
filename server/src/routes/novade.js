@@ -1,6 +1,7 @@
 /* Endpoints for the Novade-identical screens (same tabs, same columns). */
 import { Router } from 'express';
 import { q } from '../db.js';
+import { defectsDashboard } from '../nv/defectsDashboard.js';
 
 const r = Router();
 const wrap = (fn) => (req, res, next) => fn(req, res).catch(next);
@@ -548,6 +549,13 @@ r.get('/recycle-bin/items', wrap(async (req, res) => {
     FROM nv.forms f LEFT JOIN nv.templates t ON t.id=f.template_id LEFT JOIN nv.units u ON u.id=f.unit_id
     WHERE f.is_deleted=1 AND f.updated_at >= DATEADD(day,-7,SYSUTCDATETIME()) AND (@p='' OR f.project_id=@p)
     ORDER BY f.updated_at DESC`, { p: project })));
+}));
+
+/* Novade-identical Defects Dashboard (all tabs) */
+r.get('/projects/:id/nv/defects-dashboard/:tab', wrap(async (req, res) => {
+  const out = await defectsDashboard(req.params.id, req.params.tab, req.query);
+  if (!out) return res.status(404).json({ error: 'Project not found' });
+  res.json(out);
 }));
 
 export default r;

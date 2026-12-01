@@ -98,15 +98,18 @@ export default function Layout() {
         </div>
         <div className="nv-toolbar">
           {chrome.onSave ? <button className="save-fab" title="Save" onClick={chrome.onSave}>✓</button> : <>
-          {showBack && <button className="tb-btn" title="Back" onClick={() => (typeof chrome.back === 'function' ? chrome.back() : nav(-1))}>←</button>}
-          {pid && chrome.switchProject && <button className="tb-btn" title="Switch project" onClick={(e) => open(e, projectSwitch)}>💼</button>}
-          {(chrome.onFilter || chrome.filterPanel) && <button className={`tb-btn${chrome.filterActive || hasFilter ? ' on' : ''}`} title="Filter"
-            onClick={() => (chrome.filterPanel ? setFpOpen((o) => !o) : chrome.onFilter())}>⏷</button>}
-          {chrome.sortMenu && <button className="tb-btn" title="Sort by" onClick={(e) => open(e, chrome.sortMenu)}>⇅</button>}
-          {(chrome.extra || []).map((b, i) => <button key={i} className="tb-btn" title={b.title} onClick={(e) => (Array.isArray(b.onClick) ? open(e, b.onClick) : b.onClick(e))}>{b.icon}</button>)}
-          {chrome.onAdd && <button className="tb-btn" title={chrome.addLabel || 'Add'} onClick={(e) => (Array.isArray(chrome.onAdd) ? open(e, chrome.onAdd) : chrome.onAdd(e))}>＋</button>}
-          {chrome.onEdit && <button className="tb-btn" title="Edit" onClick={chrome.onEdit}>✎</button>}
-          {chrome.onExport && <button className="tb-btn" title="Export" onClick={(e) => (Array.isArray(chrome.onExport) ? open(e, chrome.onExport) : chrome.onExport(e))}>⇩</button>}
+          {(chrome.order || ['back', 'project', 'filter', 'sort', 'extra', 'add', 'edit', 'export']).map((k) => {
+            if (k === 'back') return showBack && <button key={k} className="tb-btn" title="Back" onClick={() => (typeof chrome.back === 'function' ? chrome.back() : nav(-1))}>←</button>;
+            if (k === 'project') return pid && chrome.switchProject && <button key={k} className="tb-btn" title="Projects" onClick={(e) => open(e, projectSwitch)}>💼</button>;
+            if (k === 'filter') return (chrome.onFilter || chrome.filterPanel) && <button key={k} className={`tb-btn${chrome.filterActive || hasFilter ? ' on' : ''}`} title="Filter"
+              onClick={() => (chrome.filterPanel ? setFpOpen((o) => !o) : chrome.onFilter())}>⏷</button>;
+            if (k === 'sort') return chrome.sortMenu && <button key={k} className="tb-btn" title="Sort by" onClick={(e) => open(e, chrome.sortMenu)}>⇅</button>;
+            if (k === 'extra') return (chrome.extra || []).map((b, i) => <button key={`x${i}`} className="tb-btn" title={b.title} onClick={(e) => (Array.isArray(b.onClick) ? open(e, b.onClick) : b.onClick(e))}>{b.icon}</button>);
+            if (k === 'add') return chrome.onAdd && <button key={k} className="tb-btn" title={chrome.addLabel || 'Add'} onClick={(e) => (Array.isArray(chrome.onAdd) ? open(e, chrome.onAdd) : chrome.onAdd(e))}>＋</button>;
+            if (k === 'edit') return chrome.onEdit && <button key={k} className="tb-btn" title="Edit" onClick={chrome.onEdit}>✎</button>;
+            if (k === 'export') return chrome.onExport && <button key={k} className="tb-btn" title="Export Excel" onClick={(e) => (Array.isArray(chrome.onExport) ? open(e, chrome.onExport) : chrome.onExport(e))}>⇩</button>;
+            return null;
+          })}
           <button className="tb-btn" title="More" onClick={(e) => open(e, moreMenu)}>⋮</button>
           </>}
         </div>
@@ -173,9 +176,12 @@ export default function Layout() {
             <div className="fp-head"><button onClick={() => setFpOpen(false)}>✕</button>Filter by</div>
             <div className="fp-grid">{fp.fields.map((f) => (
               <label key={f.key}><span>{f.icon}</span>{f.label}
-                <select value={fp.value?.[f.key] ?? ''} onChange={(e) => fp.onChange({ ...fp.value, [f.key]: e.target.value })}>
-                  <option value="">All</option>{f.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                </select></label>))}
+                {f.type === 'date'
+                  ? <input type="date" value={fp.value?.[f.key] ? new Date(Number(fp.value[f.key])).toISOString().slice(0, 10) : ''}
+                      onChange={(e) => fp.onChange({ ...fp.value, [f.key]: e.target.value ? String(new Date(e.target.value).getTime()) : '' })} />
+                  : <select value={fp.value?.[f.key] ?? ''} onChange={(e) => fp.onChange({ ...fp.value, [f.key]: e.target.value })}>
+                      <option value="">All</option>{(f.options || []).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                    </select>}</label>))}
               <div><button className="clear" onClick={() => fp.onChange({})}>Clear All Filters</button></div>
             </div></div>}
           {apiErr && <div className="alert error" style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>

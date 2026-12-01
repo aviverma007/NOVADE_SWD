@@ -7,6 +7,7 @@ import { usePageChrome } from '../../chrome.jsx';
 import { useApi, useDebounced } from '../../hooks.js';
 import { api, n, qs } from '../../api.js';
 import NvTable, { d8, d8t, exportCsv } from '../../components/NvTable.jsx';
+import { Blocks, useScreen } from '../../components/NvBlocks.jsx';
 
 const COLORS = ['#3d6fd6', '#e0a526', '#2f9e6f', '#d64545', '#8e6cd6', '#2bb3c0', '#9aa4b2', '#f07b3f'];
 const useProject = (pid) => useApi(`/projects/${pid}`, [pid]).data?.project;
@@ -220,37 +221,46 @@ export function Mismatch() {
 const DD_TABS = ['By Case', 'By Defect', 'By Plot', 'By Date', 'By User', 'By Type', 'By Cluster', 'By Response Time', 'Plot Status', 'By Assignee'];
 export function DefectsDashboard() {
   const { pid } = useParams();
-  const [tab, setTab] = useState('By Case');
-  const { data } = useApi(`/projects/${pid}/defects-dashboard`, [pid]);
-  usePageChrome({ switchProject: true, extra: [{ icon: '▢', title: 'Select units', onClick: () => {} }], onFilter: () => {}, tabs: DD_TABS.map((t) => ({ key: t, label: t })), tab, onTab: setTab }, [tab]);
-  if (!data) return <NvWait />;
-  return (
-    <>
-      <Cap pid={pid} />
-      <div className="nv-title">{tab}</div>
-      {tab === 'By Case' && <><div className="ar-label">ACTIONS</div><div className="ar-row"><div>Inconsistent Data<b className={data.inconsistent ? '' : 'zero'}>{data.inconsistent}</b></div></div>
-        <div className="ar-label">PROJECT TRACKING</div><StatusBars rows={data.casesByStatus} /></>}
-      {tab === 'By Defect' && <><div className="ar-label">ACTIONS</div><div className="ar-row"><div>High Priority Defects<b className={data.highPriority ? '' : 'zero'}>{data.highPriority}</b></div></div>
-        <div className="ar-label">PROJECT TRACKING</div><StatusBars rows={data.defectsByStatus} /></>}
-      {tab === 'By Plot' && <><div className="ar-label">STATUS</div><div className="ar-row">
-        <div>With Open Defects<b className={data.plots.open ? '' : 'zero'}>{data.plots.open}</b></div><div>With All Defects Completed<b className="zero">{data.plots.completed}</b></div>
-        <div>With All Defects Closed<b className="zero">{data.plots.closed}</b></div><div>Not Inspected<b>{data.plots.not_inspected}</b></div></div></>}
-      {tab === 'By Date' && <ResponsiveContainer width="100%" height={300}><LineChart data={data.byMonth}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="month" /><YAxis /><Tooltip /><Legend />
-        <Line dataKey="lodged" name="Lodged" stroke="#3d6fd6" /><Line dataKey="closed" name="Closed/Rejected" stroke="#2f9e6f" /></LineChart></ResponsiveContainer>}
-      {tab === 'By User' && <div className="nv-cards"><div className="nv-card"><h3>Defects Activity In The Last 30 Days</h3><NvTable rows={data.userDefects} rowKey="name" columns={[{ key: 'name', label: 'User' }, { key: 'n', label: 'Defects', align: 'r' }]} /></div>
-        <div className="nv-card"><h3>Cases Activity In The Last 30 Days</h3><NvTable rows={data.userCases} rowKey="name" columns={[{ key: 'name', label: 'User' }, { key: 'n', label: 'Cases', align: 'r' }]} /></div></div>}
-      {tab === 'By Type' && <><h3>Number Of Defects Per Type</h3><NvTable rows={data.byType} rowKey="type" columns={[{ key: 'type', label: 'Type' }, { key: 'n', label: 'Defects', align: 'r' }, { key: 'median_days', label: 'Median Response Time (days)', align: 'r' }]} /></>}
-      {tab === 'By Cluster' && <><div className="ar-row"><div>% Plot Done*<b>{data.clusterTotals.plot_done_pct}%</b></div><div>% Cases Signed Off<b>{data.clusterTotals.signed_pct}%</b></div></div>
-        <NvTable rows={data.byCluster} rowKey="cluster" columns={[{ key: 'cluster', label: 'Cluster' }, { key: 'total_plot', label: 'Total Plot', align: 'r' }, { key: 'plot_done', label: 'Plot Done*', align: 'r' }, { key: 'plot_open', label: 'Plot With Open Cases', align: 'r' }, { key: 'total_cases', label: 'Total Cases', align: 'r' }, { key: 'open_cases', label: 'Open Cases', align: 'r' }, { key: 'closed_cases', label: 'Closed Cases', align: 'r' }, { key: 'signed_pct', label: '% Cases Signed Off', align: 'r', render: (r) => `${r.signed_pct}%` }]} /></>}
-      {tab === 'By Response Time' && <><h3>Defects Average Response Time</h3><div className="ar-row"><div>Percentage Completed Within 15 Days<b>{data.within15}%</b></div><div>Average Days<b>{data.avgDays ?? '—'}</b></div></div><h3>Cases Average Response Time</h3><div className="ar-row"><div>Average Days<b>{data.caseAvgDays ?? '—'}</b></div></div></>}
-      {tab === 'Plot Status' && <><div className="ar-row">{data.defectsByStatus.map((s) => <div key={s.name}>{s.name} ({s.n})<b>{s.pct}%</b></div>)}</div>
-        {data.plotGrid.map((c) => <div key={c.cluster} className="nv-card" style={{ marginBottom: 10 }}><b>Cluster: {c.cluster}</b><div className="chips" style={{ marginTop: 8 }}>{c.units.map((u) => <span key={u.id} className="chip" style={{ background: u.open ? '#fdf3dc' : u.closed ? '#e3f4ec' : undefined }}>{u.name}</span>)}</div></div>)}</>}
-      {tab === 'By Assignee' && <NvTable rows={data.byAssignee} rowKey="name" columns={[{ key: 'name', label: 'Assignee' }, { key: 'wip', label: 'WIP', align: 'r' }, { key: 'completed', label: 'Completed', align: 'r' }, { key: 'closed', label: 'Closed', align: 'r' }, { key: 'total', label: 'Total', align: 'r' }]} />}
-    </>
-  );
+  const nav = useNavigate();
+  const [sp, setSp] = useSearchParams();
+  const tab = sp.get('tab') || 'bycase';
+  const keys = ['view', 'block', 'level', 'ut', 'start', 'end', 'lodged', 'wiporrectified', 'completed', 'closedorrejected', 'cumulative'];
+  const params = Object.fromEntries(keys.filter((k) => sp.get(k)).map((k) => [k, sp.get(k)]));
+  const { data, error } = useScreen(`/projects/${pid}/nv/defects-dashboard/${tab}${qs(params)}`);
+  const set = (patch) => { const o = Object.fromEntries(sp.entries()); Object.entries(patch).forEach(([k, v]) => { if (v === '' || v == null) delete o[k]; else o[k] = v; }); setSp(o); };
+  const filterValue = Object.fromEntries(['block', 'level', 'ut', 'start', 'end'].map((k) => [k, sp.get(k) || '']));
+  const checks = { lodged: true, wiporrectified: false, completed: false, closedorrejected: true, cumulative: true,
+    ...Object.fromEntries(['lodged', 'wiporrectified', 'completed', 'closedorrejected', 'cumulative'].filter((k) => sp.get(k)).map((k) => [k, sp.get(k) === '1'])) };
+  usePageChrome({
+    order: ['back', 'project', 'add', 'filter', 'export'],
+    switchProject: true,
+    onAdd: () => nav(`/p/${pid}/units`),
+    addLabel: 'Create defect',
+    filterPanel: data?.toolbar?.filter ? { value: filterValue, onChange: (v) => set({ block: v.block, level: v.level, ut: v.ut, start: v.start, end: v.end }),
+      fields: (data.filters || []).map((f) => ({ ...f, icon: f.key === 'ut' ? '▢' : f.type === 'date' ? '📅' : '▢' })) } : null,
+    onExport: data?.toolbar?.export ? () => exportBlocks(`${pid}_${tab}`, data.blocks) : null,
+    tabs: (data?.tabs || []).map((x) => ({ key: x.key, label: x.label })), tab,
+    onTab: (k) => setSp({ tab: k }),
+  }, [pid, tab, data, sp.toString()]);
+  if (!data) return <NvWait error={error} />;
+  return <Blocks blocks={data.blocks} checks={checks}
+    onToggle={(id, v) => set({ view: v === 'overview' ? '' : v })}
+    onCheck={(k, v) => set({ [k]: v ? '1' : '0' })} />;
 }
-function StatusBars({ rows }) {
-  return rows?.length ? <ResponsiveContainer width="100%" height={240}><BarChart data={rows}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="name" /><YAxis /><Tooltip /><Bar dataKey="n" fill="#3d6fd6">{rows.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}</Bar></BarChart></ResponsiveContainer> : <div className="muted small">No data</div>;
+
+/* Export Excel of the tables / chart data shown on a dashboard */
+function exportBlocks(name, blocks) {
+  const flat = []; const walk = (bs) => bs.forEach((b) => (b.t === 'cols' ? (walk(b.left), walk(b.right)) : flat.push(b)));
+  walk(blocks);
+  const rows = [];
+  flat.forEach((b) => {
+    if (b.t === 'header') rows.push({ a: b.text });
+    if (b.t === 'box') rows.push({ a: b.label, b: b.value });
+    if (b.t === 'table') { rows.push(Object.fromEntries(b.columns.map((c, i) => [String.fromCharCode(97 + i), c]))); b.rows.forEach((r) => rows.push(Object.fromEntries(r.map((v, i) => [String.fromCharCode(97 + i), v])))); }
+    if (b.t === 'chart' && b.kind === 'donut') b.rows.forEach((r) => rows.push({ a: r.label, b: r.value }));
+    if (b.t === 'chart' && b.rows && b.kind !== 'donut' && b.kind !== 'legend') { rows.push(Object.fromEntries(['', ...(b.series || [])].map((c, i) => [String.fromCharCode(97 + i), c]))); b.rows.forEach((r) => rows.push(Object.fromEntries(r.map((v, i) => [String.fromCharCode(97 + i), v])))); }
+  });
+  exportCsv(name, 'abcdefghij'.split('').map((k) => ({ key: k, label: '' })), rows);
 }
 
 /* ======================= DEFECTS: Defect by Units / Cases / Defects / Assignees ======================= */
