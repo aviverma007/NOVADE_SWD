@@ -77,8 +77,9 @@ export default function Layout() {
     { label: 'Change password', icon: '🔑', onClick: () => nav('/change-password') },
     { label: 'Sign out', icon: '⎋', onClick: () => { session.clear(); nav('/login'); } },
   ];
-  const projectSwitch = [{ header: true, label: 'Switch project' },
-    ...projects.map((p) => ({ label: p.name, onClick: () => nav(`/p/${p.project_id}`) }))];
+  // Novade switchProjectPopup: every project, then "All Projects" (home dashboard)
+  const projectSwitch = [...projects.map((p) => ({ label: p.name, onClick: () => nav(`/p/${p.project_id}`) })),
+    { header: true, label: '' }, { label: 'All Projects', onClick: () => nav('/dashboard') }];
   const moreMenu = [
     ...(chrome.more || []),
     { label: 'Print', icon: '🖶', onClick: () => window.print() },

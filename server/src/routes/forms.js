@@ -174,7 +174,7 @@ r.get('/forms/:id', wrap(async (req, res) => {
            CASE WHEN h.signature_png IS NULL AND h.signature_path IS NULL THEN 0 ELSE 1 END AS has_signature,
            (SELECT TOP 1 c.name FROM nv.people pe JOIN nv.companies c ON c.id=pe.company_id WHERE pe.name=h.staff OR pe.username=h.staff) AS staff_company
     FROM nv.form_history h WHERE h.form_id=@id ORDER BY h.seq;
-    SELECT id, name, mime, size_bytes, created_at,
+    SELECT id, name, mime, size_bytes, created_at, owner,
            CASE WHEN CHARINDEX(':', linked_id) > 0 THEN SUBSTRING(linked_id, CHARINDEX(':', linked_id) + 1, 20) END AS field,
            CASE WHEN local_path IS NULL THEN 0 ELSE 1 END AS is_local
     FROM nv.files WHERE form_ref=@id ORDER BY created_at;`, { id, tpl: form.template_id });

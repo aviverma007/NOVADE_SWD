@@ -13,10 +13,10 @@ const COLORS = ['#3d6fd6', '#e0a526', '#2f9e6f', '#d64545', '#8e6cd6', '#2bb3c0'
 const useProject = (pid) => useApi(`/projects/${pid}`, [pid]).data?.project;
 const Cap = ({ pid }) => { const p = useProject(pid); return <div className="nv-cap">{p?.name || ''}</div>; };
 /* Novade's "+" on project screens: Defects | Form */
+// Novade newItemPopup: Defects (unit selection) and Form (template then unit)
 const addMenu = (nav, pid) => [
-  { header: true, label: 'New' },
   { label: 'Defects', icon: '⊗', onClick: () => nav(`/p/${pid}/units?pick=defect`) },
-  { label: 'Form', icon: '☰', onClick: () => nav(`/p/${pid}/units?pick=form`) },
+  { label: 'Form', icon: '🗎', onClick: () => nav(`/p/${pid}/units?pick=form`) },
 ];
 
 /* ======================= Overview (+ project dashboards as tabs) ======================= */

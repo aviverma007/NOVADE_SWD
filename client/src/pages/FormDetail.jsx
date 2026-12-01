@@ -143,6 +143,26 @@ const viewValue = (f, value, opts, files, novadeUrl) => {
   return value == null ? '' : String(value);
 };
 
+function FormDrawing({ unitId }) {
+  const { data } = useApi(unitId ? `/units/${unitId}/tab/drawing` : null, [unitId]);
+  const [z, setZ] = useState(1);
+  const plan = data?.[0];
+  return (
+    <div className="unit-plan-wrap" style={{ marginLeft: 100 }}>
+      <div className="zoom" style={{ left: -96 }}>
+        <button className="zbtn" onClick={() => setZ((v) => Math.min(4, v + 0.25))}>+</button>
+        <button className="zbtn" onClick={() => setZ((v) => Math.max(0.5, v - 0.25))}>−</button>
+      </div>
+      <div className="unit-plan" style={{ height: 560 }}>
+        <div className="cap">{plan?.name || ''}</div>
+        <div className="img" style={{ transform: `scale(${z})` }}>
+          {plan?.local_path ? <LocalImg id={plan.plan_file_id} /> : <div className="ph">{plan?.plan_file_id ? 'Drawing not downloaded yet' : 'No drawing'}</div>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function FormDetail() {
   const { id } = useParams();
   const { data, error, loading, reload } = useApi(`/forms/${id}`, [id]);
@@ -190,7 +210,7 @@ export default function FormDetail() {
   usePageChrome(editMode ? { onSave: async () => { await saveRef.current?.(); setSp({}); } } : {
     order: ['back', 'edit', 'export', 'extra'],
     back: true,
-    tabs: [{ key: 'form', label: 'Form' }, { key: 'files', label: `Files${data?.files?.length ? ` (${data.files.length})` : ''}` }, { key: 'drawing', label: 'Drawing' }, { key: 'history', label: 'History' }, { key: 'logs', label: 'Logs' }],
+    tabs: [{ key: 'form', label: 'Form' }, { key: 'files', label: `Files${data?.files?.filter((x) => !x.field).length ? ` (${data.files.filter((x) => !x.field).length})` : ''}` }, { key: 'drawing', label: 'Drawing' }, { key: 'history', label: 'History' }, { key: 'logs', label: 'Logs' }],
     tab, onTab: (t) => setSp(t === 'form' ? {} : { tab: t }),
     onEdit: data?.permission?.allowed && form && !form.is_closed && !form.is_frozen ? () => setSp({ edit: '1' }) : null,
     onExport: [{ header: true, label: 'Export' }, { label: 'PDF', icon: '🖶', onClick: () => { setSp({}); setTimeout(() => window.print(), 300); } }, { label: 'Excel (CSV)', icon: '⇩', onClick: csvExport }],
@@ -338,15 +358,23 @@ export default function FormDetail() {
         ))}
       </>}
 
-      {tab === 'files' && <>
-        <h3>Files</h3>
-        {data.files.length === 0 ? <div className="nv-empty">No files</div> : <div className="photos">
-          {data.files.map((x) => x.is_local ? <LocalImg key={x.id} id={x.id} /> : <a key={x.id} className="chip" href={`${data.novadeFileUrl}${x.id}`} target="_blank" rel="noreferrer">📷 {x.name}</a>)}
-        </div>}
-      </>}
+      {tab === 'files' && (() => {
+        // Novade getFilesByFormStatusMap: form-level files grouped by the step they were uploaded in
+        const own = data.files.filter((x) => !x.field);
+        const steps = [...data.history].sort((a, b) => new Date(a.acted_at) - new Date(b.acted_at));
+        const first = data.states.find((s) => s.status_no <= 0)?.name || 'Draft';
+        const groups = {};
+        own.forEach((x) => { let name = first; steps.forEach((h) => { if (new Date(h.acted_at) <= new Date(x.created_at)) name = h.state_name; }); (groups[name] = groups[name] || []).push(x); });
+        return Object.entries(groups).map(([name, list]) => (
+          <table key={name} className="nv-table" style={{ marginBottom: 14 }}>
+            <thead><tr><th>{name}</th><th>Uploaded By</th><th>Date</th></tr></thead>
+            <tbody>{list.map((x) => (
+              <tr key={x.id} onClick={() => (x.is_local ? api(`/files/${x.id}`, { raw: true }).then((r) => r.blob()).then((b) => window.open(URL.createObjectURL(b), '_blank')) : window.open(`${data.novadeFileUrl}${x.id}`, '_blank'))}>
+                <td>{x.name}</td><td>{x.owner || ''}</td><td>{d8t(x.created_at)}</td></tr>))}</tbody>
+          </table>));
+      })()}
 
-      {tab === 'drawing' && <div className="nv-card"><b>{form.unit_name}</b><div className="muted small">The unit drawing is shown on the unit's Drawing tab.</div>
-        <Link className="btn sm" style={{ marginTop: 8, display: 'inline-block' }} to={`/units/${form.unit_id}?tab=drawing`}>Open drawing</Link></div>}
+      {tab === 'drawing' && <FormDrawing unitId={form.unit_id} />}
 
       {tab === 'history' && <table className="fv-table"><tbody>
         <tr><td className="l">Created by</td><td><span className="lnk">{form.owner_name}</span>{form.owner_company ? ` (${form.owner_company})` : ''} on {d8t(form.created_at)}</td></tr>
