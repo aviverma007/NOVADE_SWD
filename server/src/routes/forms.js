@@ -166,7 +166,7 @@ r.get('/forms/:id', wrap(async (req, res) => {
     FROM nv.workflow_states WHERE template_id=@tpl ORDER BY status_no;
     SELECT field_name, value FROM nv.form_values WHERE form_id=@id;
     SELECT id, seq, status_no, state_name, staff, acted_at, action, note,
-           CASE WHEN signature_png IS NULL THEN 0 ELSE 1 END AS has_signature
+           CASE WHEN signature_png IS NULL AND signature_path IS NULL THEN 0 ELSE 1 END AS has_signature
     FROM nv.form_history WHERE form_id=@id ORDER BY seq;
     SELECT id, name, mime, size_bytes, created_at,
            CASE WHEN CHARINDEX(':', linked_id) > 0 THEN SUBSTRING(linked_id, CHARINDEX(':', linked_id) + 1, 20) END AS field,
@@ -230,8 +230,9 @@ r.delete('/files/:id', requireRole('contractor'), wrap(async (req, res) => {
 }));
 
 r.get('/forms/:id/history/:hid/signature', wrap(async (req, res) => {
-  const [h] = await q('SELECT signature_png FROM nv.form_history WHERE form_id=@id AND id=@hid',
+  const [h] = await q('SELECT signature_png, signature_path FROM nv.form_history WHERE form_id=@id AND id=@hid',
     { id: req.params.id, hid: Number(req.params.hid) });
+  if (h?.signature_path && fs.existsSync(h.signature_path)) return res.type('png').sendFile(h.signature_path);
   if (!h?.signature_png) return res.status(404).end();
   const b64 = h.signature_png.replace(/^data:image\/\w+;base64,/, '');
   res.type('png').send(Buffer.from(b64, 'base64'));

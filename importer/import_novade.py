@@ -7,6 +7,9 @@ Loads a Novade export (novade_export.json) into the NOVADE_SWD SQL Server databa
     python importer/import_novade.py --file novade_export.json \
         --server localhost --user sa --password "***" [--database NOVADE_SWD] [--port 1433]
 
+Archived Novade data (older forms, defects, cases, photo records) exported with importer/export_archive.js:
+    ... --archive "C:\\Downloads\\novade_archive_*.json" --signature-dir "<UPLOAD_DIR>\\signatures"
+
 Connection values can also come from env vars: DB_SERVER, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME.
 
 The export file is a JSON array of {"name": "<novade table>", "columns": {...}, "items": [...]}.
@@ -14,6 +17,8 @@ Run database/01_schema.sql first. The import reloads every Novade table; app use
 forms/photos created in the new app are kept, so it can be re-run with a newer export during the changeover.
 """
 import argparse
+import base64
+import glob
 import json
 import os
 import sys
@@ -101,13 +106,181 @@ class Loader:
 
 
 DATA_TABLES = [  # truncated before load (children first)
-    "step_approvers", "group_members", "form_history", "form_values", "forms", "unit_type_templates", "unit_type_locations", "units",
+    "defects", "cases", "step_approvers", "group_members", "form_history", "form_values", "forms", "unit_type_templates", "unit_type_locations", "units",
     "unit_types", "unit_statuses", "workflow_options", "workflow_rules", "workflow_states",
     "template_fields", "templates", "template_groups", "project_contractors", "comments",
     "mismatch_alerts", "archive_counters", "form_counters", "defect_types", "people_signatures",
     "transfers", "people", "users", "flex_groups", "companies", "files", "dashboards", "settings",
     "locations", "project_links", "project_members", "projects", "sites", "raw_records", "import_log",
 ]
+
+
+SIGDIR = None   # set by --signature-dir: drawn signatures are written as PNG files instead of into the database
+
+
+def save_signature(form_id, seq, sig):
+    """write a base64 signature to SIGDIR; returns the path (or None if not saved)"""
+    if not SIGDIR or not sig:
+        return None
+    try:
+        data = base64.b64decode(str(sig).split(",")[-1])
+    except (ValueError, TypeError):
+        return None
+    sub = os.path.join(SIGDIR, form_id[:2].upper())
+    os.makedirs(sub, exist_ok=True)
+    path = os.path.join(sub, f"{form_id}_{seq}.png")
+    with open(path, "wb") as fh:
+        fh.write(data)
+    return path
+
+
+def load_forms(L, items, company_ids, existing, archived, sigdir=None):
+    forms, values, hist = [], [], []
+    for x in items:
+        if x["id"] in existing:
+            continue
+        existing.add(x["id"])
+        owners = pipe(x.get("owner"))
+        owner_co = next((o for o in owners if o in company_ids), None)
+        hj = js(x.get("history")) or []
+        if not isinstance(hj, list):
+            hj = []
+        last = max([ts(h.get("date")) for h in hj if isinstance(h, dict) and ts(h.get("date"))] or [None]) if hj else None
+        forms.append((x["id"], s(x.get("projectid")), x["templateid"],
+                      s(x.get("linkedid")) if x.get("linkedtable") == "novadetrack.units" else None,
+                      s(x.get("linkedtable")), s(x.get("name"), 100), i(x.get("status")), ts(x.get("date")),
+                      last or ts(x.get("date")), owners[0][:200] if owners else None, owner_co, s(x.get("owner"), 400),
+                      s(x.get("counter"), 20), i(x.get("priority")), s(x.get("geo")), s(x.get("address"), 300),
+                      s(x.get("planid")), s(x.get("value")), s(x.get("hidden")), s(x.get("usersincharge"), 400),
+                      s(x.get("attendees"), 400), b(x.get("isfrozen")), 1 if archived else 0))
+        for k, v in (js(x.get("value")) or {}).items():
+            values.append((x["id"], str(k)[:20], s(v)))
+        for n, h in enumerate(hj):
+            if isinstance(h, dict):
+                path = save_signature(x["id"], n + 1, h.get("signature")) if SIGDIR else None
+                hist.append((x["id"], n + 1, i(h.get("status"), None), s(h.get("name"), 300), s(h.get("staff"), 200),
+                             ts(h.get("date")), s(h.get("note")), None if path else s(h.get("signature")), path))
+    tag = " (archived)" if archived else ""
+    L.insert("nv.forms", ["id", "project_id", "template_id", "unit_id", "linked_table", "name", "status_no",
+                          "created_at", "updated_at", "owner_name", "owner_company_id", "owner_raw", "counter",
+                          "priority", "geo", "address", "plan_id", "values_json", "hidden_json", "users_in_charge",
+                          "attendees", "is_frozen", "is_archived"], forms, label="nv.forms" + tag)
+    L.insert("nv.form_values", ["form_id", "field_name", "value"], values, label="nv.form_values" + tag)
+    L.insert("nv.form_history", ["form_id", "seq", "status_no", "state_name", "staff", "acted_at", "note",
+                                 "signature_png", "signature_path"], hist, label="nv.form_history" + tag)
+
+
+def load_files(L, items, existing):
+    rows = []
+    for x in items:
+        if x["id"] in existing:
+            continue
+        existing.add(x["id"])
+        rows.append((x["id"], s(x.get("name"), 300), s(x.get("mime"), 100), s(x.get("linkedtable")), s(x.get("linkedrecid"), 60),
+                     s(x.get("folderid")), s(x.get("owner"), 200), i(x.get("size"), None), ts(x.get("date")), i(x.get("kind"), None),
+                     s(x.get("planid")), s(x.get("geo")), s(x.get("description"), 500), s(x.get("externalurl"), 1000)))
+    L.insert("nv.files", ["id", "name", "mime", "linked_table", "linked_id", "folder_id", "owner", "size_bytes",
+                          "created_at", "kind", "plan_id", "geo", "description", "external_url"], rows)
+
+
+DEFECT_COLS = {"id", "owner", "projectid", "unitid", "caseid", "status", "location", "type", "subtype", "description",
+               "priority", "date", "lodgedby", "confirmationdate", "confirmedby", "targetdate", "rectifieddate",
+               "rectifiedby", "completiondate", "completedby", "closingdate", "closedby", "rejecteddate", "rejectedby",
+               "contractorid", "ccids", "geo", "number", "planid", "formid", "formfield", "name", "estimatedCost",
+               "actualCost", "deletedby"}
+CASE_COLS = {"id", "owner", "projectid", "unitid", "name", "status", "date", "confirmationdate", "confirmedby",
+             "startdate", "targetdate", "completiondate", "completedby", "closingdate", "closedby", "signeddate",
+             "signedby", "requestdate", "requestedby", "ref", "companyid", "interventiondate", "deletedby"}
+
+
+def extra(x, known):
+    e = {k: v for k, v in x.items() if k not in known and v not in ("", 0, None)}
+    return s(e or None)
+
+
+def money(v):
+    try:
+        return float(v) if v not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def load_defects_cases(L, defects, cases, archived, existing=None):
+    existing = existing if existing is not None else set()
+    arc = 1 if archived else 0
+    drows, crows = [], []
+    for x in defects:
+        if x["id"] in existing or x.get("deletedby"):
+            continue
+        existing.add(x["id"])
+        drows.append((x["id"], s(x.get("projectid")), s(x.get("unitid")), s(x.get("caseid")), s(x.get("number"), 60),
+                      s(x.get("name"), 300), i(x.get("status"), None), i(x.get("priority"), None), s(x.get("location"), 200),
+                      s(x.get("type"), 200), s(x.get("subtype"), 200), s(x.get("description")), s(x.get("contractorid")),
+                      s(x.get("ccids"), 400), s(x.get("owner"), 400), s(x.get("lodgedby"), 200), ts(x.get("date")),
+                      ts(x.get("confirmationdate")), s(x.get("confirmedby"), 200), ts(x.get("targetdate")),
+                      ts(x.get("rectifieddate")), s(x.get("rectifiedby"), 200), ts(x.get("completiondate")),
+                      s(x.get("completedby"), 200), ts(x.get("closingdate")), s(x.get("closedby"), 200),
+                      ts(x.get("rejecteddate")), s(x.get("rejectedby"), 200), s(x.get("formid")), s(x.get("formfield"), 20),
+                      s(x.get("planid")), s(x.get("geo")), money(x.get("estimatedCost")), money(x.get("actualCost")),
+                      arc, extra(x, DEFECT_COLS)))
+    for x in cases:
+        if x["id"] in existing or x.get("deletedby"):
+            continue
+        existing.add(x["id"])
+        crows.append((x["id"], s(x.get("projectid")), s(x.get("unitid")), s(x.get("name"), 300), s(x.get("ref"), 60),
+                      i(x.get("status"), None), s(x.get("companyid")), s(x.get("owner"), 400), ts(x.get("date")),
+                      ts(x.get("confirmationdate")), s(x.get("confirmedby"), 200), ts(x.get("startdate")),
+                      ts(x.get("targetdate")), ts(x.get("completiondate")), s(x.get("completedby"), 200),
+                      ts(x.get("closingdate")), s(x.get("closedby"), 200), ts(x.get("signeddate")),
+                      s(x.get("signedby"), 200), ts(x.get("requestdate")), s(x.get("requestedby"), 200),
+                      ts(x.get("interventiondate")), arc, extra(x, CASE_COLS)))
+    L.insert("nv.defects", ["id", "project_id", "unit_id", "case_id", "number", "name", "status", "priority", "location",
+                            "type", "subtype", "description", "contractor_id", "cc_ids", "owner", "lodged_by", "created_at",
+                            "confirmed_at", "confirmed_by", "target_date", "rectified_at", "rectified_by", "completed_at",
+                            "completed_by", "closed_at", "closed_by", "rejected_at", "rejected_by", "form_id", "form_field",
+                            "plan_id", "geo", "estimated_cost", "actual_cost", "is_archived", "extra_json"], drows)
+    L.insert("nv.cases", ["id", "project_id", "unit_id", "name", "ref", "status", "company_id", "owner", "created_at",
+                          "confirmed_at", "confirmed_by", "start_date", "target_date", "completed_at", "completed_by",
+                          "closed_at", "closed_by", "signed_at", "signed_by", "requested_at", "requested_by",
+                          "intervention_date", "is_archived", "extra_json"], crows)
+
+
+def run_archive(paths, L):
+    """load novade_archive_*.json files one at a time (archived forms, defects, cases, comments, photo records)"""
+    L.cur.execute("SELECT id FROM nv.companies")
+    company_ids = {r[0] for r in L.cur.fetchall()}
+    L.cur.execute("SELECT id FROM nv.forms")
+    forms_seen = {r[0] for r in L.cur.fetchall()}
+    L.cur.execute("SELECT id FROM nv.files")
+    files_seen = {r[0] for r in L.cur.fetchall()}
+    L.cur.execute("SELECT id FROM nv.defects UNION ALL SELECT id FROM nv.cases")
+    dc_seen = {r[0] for r in L.cur.fetchall()}
+    L.cur.execute("SELECT id FROM nv.comments")
+    comments_seen = {r[0] for r in L.cur.fetchall()}
+    for path in paths:
+        print(f"Archive file {os.path.basename(path)}")
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        for tbl in data:
+            name = (tbl.get("name") or "").lower()
+            items = tbl.get("items") or []
+            if name == "forms.forms":
+                load_forms(L, items, company_ids, forms_seen, archived=True)
+            elif name == "system.files":
+                load_files(L, items, files_seen)
+            elif name == "novadetrack.defects":
+                load_defects_cases(L, items, [], archived=True, existing=dc_seen)
+            elif name == "novadetrack.cases":
+                load_defects_cases(L, [], items, archived=True, existing=dc_seen)
+            elif name == "novadetrack.comments":
+                rows = [(x["id"], s(x.get("projectid")), s(x.get("defectid")), s(x.get("caseid")), s(x.get("unitid")),
+                         s(x.get("inspectionid")), s(x.get("owner"), 400), s(x.get("comment")), ts(x.get("date")),
+                         i(x.get("type"), None), s(x.get("deletedby"))) for x in items if x["id"] not in comments_seen]
+                comments_seen.update(r[0] for r in rows)
+                L.insert("nv.comments", ["id", "project_id", "defect_id", "case_id", "unit_id", "inspection_id", "owner",
+                                         "comment_html", "created_at", "type", "deleted_by"], rows)
+        del data
+
 
 # ----------------------------------------------------------------- main load
 
@@ -245,34 +418,8 @@ def run(data, L):
               for x in g("novaderesources.companies")])
 
     # forms + values + history
-    forms, values, hist = [], [], []
-    for x in g("forms.forms"):
-        if x["id"] in existing_forms:
-            continue
-        owners = pipe(x.get("owner"))
-        owner_co = next((o for o in owners if o in company_ids), None)
-        hj = js(x.get("history")) or []
-        last = max([ts(h.get("date")) for h in hj if isinstance(h, dict) and ts(h.get("date"))] or [None]) if hj else None
-        forms.append((x["id"], s(x.get("projectid")), x["templateid"],
-                      s(x.get("linkedid")) if x.get("linkedtable") == "novadetrack.units" else None,
-                      s(x.get("linkedtable")), s(x.get("name"), 100), i(x.get("status")), ts(x.get("date")),
-                      last or ts(x.get("date")), owners[0][:200] if owners else None, owner_co, s(x.get("owner"), 400),
-                      s(x.get("counter"), 20), i(x.get("priority")), s(x.get("geo")), s(x.get("address"), 300),
-                      s(x.get("planid")), s(x.get("value")), s(x.get("hidden")), s(x.get("usersincharge"), 400),
-                      s(x.get("attendees"), 400), b(x.get("isfrozen"))))
-        for k, v in (js(x.get("value")) or {}).items():
-            values.append((x["id"], str(k)[:20], s(v)))
-        for n, h in enumerate(hj):
-            if isinstance(h, dict):
-                hist.append((x["id"], n + 1, i(h.get("status"), None), s(h.get("name"), 300), s(h.get("staff"), 200),
-                             ts(h.get("date")), s(h.get("note")), s(h.get("signature"))))
-    L.insert("nv.forms", ["id", "project_id", "template_id", "unit_id", "linked_table", "name", "status_no",
-                          "created_at", "updated_at", "owner_name", "owner_company_id", "owner_raw", "counter",
-                          "priority", "geo", "address", "plan_id", "values_json", "hidden_json", "users_in_charge",
-                          "attendees", "is_frozen"], forms)
-    L.insert("nv.form_values", ["form_id", "field_name", "value"], values)
-    L.insert("nv.form_history", ["form_id", "seq", "status_no", "state_name", "staff", "acted_at", "note",
-                                 "signature_png"], hist)
+    load_forms(L, g("forms.forms"), company_ids, existing_forms, archived=False, sigdir=SIGDIR)
+    load_defects_cases(L, g("novadetrack.defects"), g("novadetrack.cases"), archived=False)
 
     # defects library / contractors / comments / alerts / counters
     for x in g("novadetrack.defecttypes"):
@@ -352,12 +499,7 @@ def run(data, L):
                               "effective_at", "status", "submitted_at", "submitted_by"], trows)
 
     # files / dashboards / settings
-    L.insert("nv.files", ["id", "name", "mime", "linked_table", "linked_id", "folder_id", "owner", "size_bytes",
-                          "created_at", "kind", "plan_id", "geo", "description", "external_url"],
-             [(x["id"], s(x.get("name"), 300), s(x.get("mime"), 100), s(x.get("linkedtable")), s(x.get("linkedrecid")),
-               s(x.get("folderid")), s(x.get("owner")), i(x.get("size"), None), ts(x.get("date")), i(x.get("kind"), None),
-               s(x.get("planid")), s(x.get("geo")), s(x.get("description"), 500), s(x.get("externalurl"), 1000))
-              for x in g("system.files") if x["id"] not in existing_files])
+    load_files(L, g("system.files"), existing_files)
     for x in g("novadeprojects.moduledashboards"):
         for p in pipe(x.get("projectids")):
             links.add(("dashboard", x["id"], p))
@@ -388,6 +530,10 @@ def run(data, L):
 def main():
     ap = argparse.ArgumentParser(description="Import a Novade export into SQL Server")
     ap.add_argument("--file", default="novade_export.json")
+    ap.add_argument("--archive", nargs="*", default=[],
+                    help="archive files or patterns, e.g. C:\\Downloads\\novade_archive_*.json")
+    ap.add_argument("--signature-dir", default=None,
+                    help="folder for signature PNGs (recommended: <UPLOAD_DIR>\\signatures); keeps the database small")
     ap.add_argument("--server", default=os.getenv("DB_SERVER", "localhost"))
     ap.add_argument("--port", default=int(os.getenv("DB_PORT", "1433")), type=int)
     ap.add_argument("--user", default=os.getenv("DB_USER"))
@@ -397,6 +543,11 @@ def main():
     if not os.path.exists(a.file):
         sys.exit(f"Export file not found: {a.file}")
 
+    global SIGDIR
+    SIGDIR = os.path.abspath(a.signature_dir) if a.signature_dir else None
+    archive_paths = sorted({p for pat in a.archive for p in glob.glob(pat)})
+    if a.archive and not archive_paths:
+        sys.exit(f"No archive files match {a.archive}")
     t0 = time.time()
     print(f"Reading {a.file} ...")
     with open(a.file, encoding="utf-8") as fh:
@@ -404,7 +555,11 @@ def main():
     conn = pymssql.connect(server=a.server, port=a.port, user=a.user, password=a.password,
                            database=a.database, charset="UTF-8", autocommit=False)
     try:
-        run(data, Loader(conn))
+        L = Loader(conn)
+        run(data, L)
+        del data
+        if archive_paths:
+            run_archive(archive_paths, L)
     finally:
         conn.close()
     print(f"Done in {time.time() - t0:.0f}s")
