@@ -75,7 +75,7 @@ the next import — once a team switches, stop editing that project in Novade.
 
 ### 3. Logins for every Novade user
 ```bash
-pip install bcrypt
+pip install -r importer/requirements.txt
 python importer/create_users.py --server <server> --user <user> --password <pwd> \
     --first-password "<shared first password>" --admins "anirudh.verma@smartworlddevelopers.com"
 ```
