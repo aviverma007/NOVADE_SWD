@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { q } from '../db.js';
 import { requireRole, audit } from '../auth.js';
+import { queueEmail, mailHtml } from '../mail.js';
 
 const r = Router();
 const wrap = (fn) => (req, res, next) => fn(req, res).catch(next);
@@ -351,6 +352,31 @@ async function addHistory(form, req, statusNo, stateName, action) {
       note: req.body?.note || null, sig: req.body?.signature || null });
 }
 
+
+/* e-mail the people who must act on a workflow step (Novade notifies the next approvers) */
+async function stepEmails(form, statusNo) {
+  const rows = await q(`
+    SELECT DISTINCT pe.email, a.kind FROM nv.workflow_states ws JOIN nv.step_approvers a ON a.state_id=ws.id AND a.project_id=@proj
+    LEFT JOIN nv.group_members gm ON a.kind='group' AND gm.group_id=a.value
+    LEFT JOIN nv.people pe ON pe.id = CASE WHEN a.kind='group' THEN gm.person_id WHEN a.kind='person' THEN a.value END
+      AND ISNULL(pe.user_id,'')<>'' AND ISNULL(pe.delisted,0)=0
+    WHERE ws.template_id=@tpl AND ws.status_no=@s`, { tpl: form.template_id, s: statusNo, proj: form.project_id || '' });
+  const out = new Set(rows.map((x) => x.email).filter(Boolean));
+  if (rows.some((x) => x.kind === 'initiator')) (await initiatorEmails(form)).forEach((e) => out.add(e));
+  return [...out];
+}
+async function initiatorEmails(form) {
+  const rows = await q(`SELECT DISTINCT email FROM nv.people WHERE ISNULL(email,'')<>'' AND ISNULL(delisted,0)=0 AND (name=@n OR username=@n
+    OR (company_id=@c AND ISNULL(user_id,'')<>'' AND @c<>''))`, { n: form.owner_name || '#', c: form.owner_company_id || '' });
+  return rows.map((x) => x.email);
+}
+async function notifyForm(form, to, title, body) {
+  if (!to.length) return;
+  await queueEmail({ to, subject: `${title}: ${form.form_no || ''} - ${form.template_name || ''}`, kind: 'form', linkedId: form.id,
+    html: mailHtml(title, body, [['Project', form.project_name], ['Form', form.form_no], ['Type', form.template_name], ['Unit', [form.block, form.level, form.unit_name].filter(Boolean).join(' / ')],
+      ['Status', form.status_name]], `/forms/${form.id}`) });
+}
+
 // submit (from draft) or approve (move to the next state)
 r.post('/forms/:id/advance', requireRole('contractor'), wrap(async (req, res) => {
   const form = await loadForm(req.params.id);
@@ -365,6 +391,9 @@ r.post('/forms/:id/advance', requireRole('contractor'), wrap(async (req, res) =>
   await q('UPDATE nv.forms SET status_no=@s, updated_at=SYSUTCDATETIME() WHERE id=@id', { id: form.id, s: next.status_no });
   await addHistory(form, req, next.status_no, next.name, form.status_no <= 0 ? 'submit' : 'approve');
   await audit(req, 'form.advance', 'form', form.id, { from: form.status_no, to: next.status_no });
+  const after = await loadForm(form.id);
+  if (!after.is_closed && after.next_action) await notifyForm(after, await stepEmails(after, next.status_no), after.next_action, `${req.user.name} moved this form to "${next.name}". It is waiting for: ${after.next_action}.`);
+  else if (after.is_closed) await notifyForm(after, await initiatorEmails(after), 'Form closed', `${req.user.name} completed the last step of this form.`);
   res.json({ ok: true, status_no: next.status_no, status_name: next.name });
 }));
 
@@ -411,6 +440,7 @@ r.post('/forms/:id/reject', requireRole('contractor'), wrap(async (req, res) => 
   await q('UPDATE nv.forms SET status_no=0, updated_at=SYSUTCDATETIME() WHERE id=@id', { id: form.id });
   await addHistory(form, req, 0, `Sent back from "${form.status_name}"`, 'reject');
   await audit(req, 'form.reject', 'form', form.id, { from: form.status_no });
+  await notifyForm(await loadForm(form.id), await initiatorEmails(form), 'Form rejected', `${req.user.name} rejected this form: ${req.body.note}`);
   res.json({ ok: true });
 }));
 

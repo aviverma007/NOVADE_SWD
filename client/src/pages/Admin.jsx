@@ -11,6 +11,9 @@ export default function Admin() {
   const companies = useApi('/companies');
   const audit = useApi(tab === 'audit' ? '/admin/audit' : null, [tab]);
   const imports = useApi(tab === 'import' ? '/admin/import-log' : null, [tab]);
+  const email = useApi(tab === 'email' ? '/admin/email' : null, [tab]);
+  const [testTo, setTestTo] = useState('');
+  const [emailMsg, setEmailMsg] = useState('');
   const [form, setForm] = useState({ name: '', email: '', password: '', role: 'engineer', company_id: '' });
   const [msg, setMsg] = useState({});
   const [q, setQ] = useState('');
@@ -35,7 +38,7 @@ export default function Admin() {
   return (
     <>
       <PageHead title="Admin" sub="App users, roles, audit trail and data import status" />
-      <Tabs value={tab} onChange={setTab} options={[{ value: 'users', label: 'Users' }, { value: 'audit', label: 'Audit log' }, { value: 'import', label: 'Data import' }]} />
+      <Tabs value={tab} onChange={setTab} options={[{ value: 'users', label: 'Users' }, { value: 'audit', label: 'Audit log' }, { value: 'import', label: 'Data import' }, { value: 'email', label: 'E-mail' }]} />
       {msg.text && <div className={`alert ${msg.type}`}>{msg.text}</div>}
 
       {tab === 'users' && (
@@ -102,6 +105,26 @@ export default function Admin() {
               <tbody>{imports.data.map((r) => <tr key={r.id}><td className="mono">{r.table_name}</td><td className="r">{n(r.rows_loaded)}</td><td className="small">{fmtDate(r.finished_at, true)}</td></tr>)}</tbody>
             </table>
           )}
+        </section>
+      )}
+      {tab === 'email' && (
+        <section className="card">
+          {email.loading || !email.data ? <Loading /> : <>
+            <p>{email.data.configured ? <>E-mails are sent through <b>{email.data.host}</b> as <b>{email.data.from}</b>.</>
+              : <>SMTP is not set up yet. Notifications are kept here and sent once <span className="mono">SMTP_HOST</span>, <span className="mono">SMTP_PORT</span>, <span className="mono">SMTP_USER</span>, <span className="mono">SMTP_PASS</span>, <span className="mono">MAIL_FROM</span> and <span className="mono">APP_URL</span> are added to <span className="mono">server/.env</span> (then restart the server).</>}</p>
+            <p className="muted">Pending {email.data.counts?.pending || 0} · Sent {email.data.counts?.sent || 0} · Failed {email.data.counts?.failed || 0}</p>
+            <div style={{ display: 'flex', gap: 8, margin: '8px 0 14px' }}>
+              <input placeholder="Send a test e-mail to…" value={testTo} onChange={(e) => setTestTo(e.target.value)} style={{ minWidth: 280 }} />
+              <button className="btn" onClick={async () => { try { const r = await api('/admin/email/test', { method: 'POST', body: { to: testTo } }); setEmailMsg(r.configured ? 'Test e-mail sent.' : 'Queued — it will be sent once SMTP is set up.'); email.reload(); } catch (e) { setEmailMsg(e.message); } }}>Send test</button>
+              <button className="btn" onClick={async () => { await api('/admin/email/flush', { method: 'POST' }); email.reload(); }}>Send pending now</button>
+            </div>
+            {emailMsg && <div className="alert info">{emailMsg}</div>}
+            <table className="tbl compact">
+              <thead><tr><th>When</th><th>Type</th><th>Subject</th><th>To</th><th>Status</th></tr></thead>
+              <tbody>{email.data.rows.map((m) => <tr key={m.id}><td className="small">{fmtDate(m.created_at, true)}</td><td>{m.kind}</td><td>{m.subject}</td>
+                <td className="small">{m.to_emails.split(';').length} recipient(s)</td><td title={m.error || ''}>{m.status}</td></tr>)}</tbody>
+            </table>
+          </>}
         </section>
       )}
     </>

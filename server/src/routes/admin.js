@@ -2,6 +2,7 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { q } from '../db.js';
 import { requireRole, audit, ROLES } from '../auth.js';
+import { queueEmail, mailHtml, mailConfigured, flushOutbox } from '../mail.js';
 
 const r = Router();
 const wrap = (fn) => (req, res, next) => fn(req, res).catch(next);
@@ -57,5 +58,19 @@ r.get('/audit', wrap(async (_req, res) => {
 r.get('/import-log', wrap(async (_req, res) => {
   res.json(await q('SELECT * FROM nv.import_log ORDER BY id'));
 }));
+
+/* e-mail notifications: outbox, test message, resend */
+r.get('/email', wrap(async (_req, res) => {
+  const rows = await q(`SELECT TOP 300 id, to_emails, subject, kind, status, error, created_at, sent_at FROM nv.email_outbox ORDER BY id DESC`);
+  const [counts] = await q(`SELECT SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) AS pending, SUM(CASE WHEN status='sent' THEN 1 ELSE 0 END) AS sent,
+    SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) AS failed FROM nv.email_outbox`);
+  res.json({ configured: mailConfigured(), host: process.env.SMTP_HOST || '', from: process.env.MAIL_FROM || process.env.SMTP_USER || '', counts, rows });
+}));
+r.post('/email/test', wrap(async (req, res) => {
+  const to = String(req.body?.to || req.user.email || '').trim();
+  await queueEmail({ to, subject: 'SWD Quality test email', kind: 'test', html: mailHtml('Test email', 'If you can read this, e-mail notifications are working.') });
+  res.json({ ok: true, configured: mailConfigured() });
+}));
+r.post('/email/flush', wrap(async (_req, res) => { await flushOutbox(); res.json({ ok: true }); }));
 
 export default r;
