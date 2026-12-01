@@ -395,6 +395,12 @@ export function CaseView() {
   }, [data, tab, sort]);
   const more = [{ label: 'Copy link', icon: '🔗', onClick: () => navigator.clipboard?.writeText(window.location.href) }];
   if (data?.canCloseDefects) more.push({ label: 'Close', icon: '✔', onClick: () => doAction({ action: 'close-defects', ids: sel }) });
+  if (data?.canArchive) more.push({ label: 'Archive Case', icon: '🗄', onClick: async () => {
+    try {
+      let r = await api(`/projects/${data.project.id}/cases/archive`, { method: 'POST', body: { ids: [id] } });
+      if (r.confirm) { if (!window.confirm(r.confirm)) return; r = await api(`/projects/${data.project.id}/cases/archive`, { method: 'POST', body: { ids: [id], confirmed: true } }); }
+      reload();
+    } catch (e) { setMsg(e.message); } } });
   if (data?.canAddDefect) more.push({ label: 'Lodge defect', icon: '＋', onClick: () => nav(`/units/${data.unit.id}/new-defect`) });
   usePageChrome({
     back: true, tabs, tab: tab || 'defects', onTab: (t) => setSp(t === 'defects' ? {} : { tab: t }), order: ['back', 'extra', 'sort', 'edit', 'export'],

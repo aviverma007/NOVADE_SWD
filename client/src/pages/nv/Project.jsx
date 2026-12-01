@@ -5,7 +5,8 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Bar, BarChart, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid, Legend, Line, LineChart } from 'recharts';
 import { usePageChrome } from '../../chrome.jsx';
 import { useApi, useDebounced } from '../../hooks.js';
-import { api, n, qs } from '../../api.js';
+import { api, n, qs, session, can } from '../../api.js';
+import { downloadXlsx, pickSheet } from '../../components/excel.js';
 import NvTable, { d8, d8t, exportCsv } from '../../components/NvTable.jsx';
 import { Blocks, useScreen } from '../../components/NvBlocks.jsx';
 
@@ -270,7 +271,7 @@ function exportBlocks(name, blocks) {
 /* ======================= DEFECTS: Defect by Units / Cases / Defects / Assignees ======================= */
 const DBU_TABS = [['all', 'All'], ['open', 'With Open Defects'], ['new', 'With New Defects'], ['wip', 'With WIP Defects'], ['d7', '< 7 Days'], ['d14', '7 - 14 Days'], ['d22', '15 - 22 Days'], ['d30', '23 - 30 Days'], ['d31', '> 30 Days'], ['overdue', 'With Overdue Defects'], ['completed', 'With Completed Defects'], ['closed', 'With All Closed Defects'], ['notinspected', 'Not Inspected']];
 /* Generic Novade list screen: blue tabs with counts, caption + title, pager + ⋯ menu, sortable table */
-function NvListScreen({ endpoint, defaultTab, columns, rowLink, toolbar, title, select = false }) {
+function NvListScreen({ endpoint, defaultTab, columns, rowLink, toolbar, title, select = false, actions }) {
   const { pid } = useParams();
   const nav = useNavigate();
   const [sp, setSp] = useSearchParams();
@@ -284,8 +285,12 @@ function NvListScreen({ endpoint, defaultTab, columns, rowLink, toolbar, title, 
   const { data, error } = useScreen(`/projects/${pid}/nv/${endpoint}/${tab}${qs(params)}`);
   const set = (patch) => { const o = Object.fromEntries(sp.entries()); Object.entries(patch).forEach(([k, v]) => { if (v === '' || v == null) delete o[k]; else o[k] = v; }); setSp(o); };
   const cols = typeof columns === 'function' ? columns(data || {}) : columns;
+  const [msg, setMsg] = useState(null);
+  const [modal, setModal] = useState(null);
+  const act = actions ? actions({ pid, tab, sel, data, setMsg, setModal, setSel, refresh: () => window.dispatchEvent(new Event('nv-refresh')) }) : {};
   usePageChrome({
     order: ['back', 'filter', 'extra', 'export'],
+    extra: act.extra || [], more: act.more || [],
     back: true,
     filterPanel: toolbar?.filter === false || (toolbar?.noFilterOn || []).includes(tab) ? null : {
       value: Object.fromEntries(keys.map((k) => [k, sp.get(k) || ''])),
@@ -295,10 +300,12 @@ function NvListScreen({ endpoint, defaultTab, columns, rowLink, toolbar, title, 
     onExport: () => exportCsv(`${pid}_${endpoint}_${tab}`, cols.filter((c) => typeof c.label === 'string'), data?.rows || []),
     search: { value: search, onChange: (v) => { setSearch(v); set({ page: '' }); } },
     tabs: (data?.tabs || []).map((x) => ({ key: x.key, label: x.label })), tab, onTab: (k) => { setSel([]); setSp({ tab: k }); },
-  }, [pid, tab, data, sp.toString(), search]);
+  }, [pid, tab, data, sp.toString(), search, sel]);
   if (!data) return <NvWait error={error} />;
   return (
     <>
+      {msg && <div className={`alert ${msg.error ? 'error' : 'ok'}`} style={{ whiteSpace: 'pre-wrap' }}>{msg.text}<button className="lnk-x" onClick={() => setMsg(null)}>✕</button></div>}
+      {modal}
       <div className="nv-cap">{data.cap}</div>
       <div className="nv-title">{title ? title(data) : data.title}</div>
       {data.showAllCompleted && <label className="nvb-checks"><input type="checkbox" checked={sp.get('allcompleted') === '1'} onChange={(e) => set({ allcompleted: e.target.checked ? '1' : '' })} />All Completed</label>}
@@ -327,7 +334,7 @@ export function DefectByUnits() {
 }
 
 export function Cases() {
-  return <NvListScreen endpoint="cases" defaultTab="all" select toolbar={{ noFilterOn: ['archived'] }} rowLink={(r) => `/cases/${r.id}`}
+  return <NvListScreen endpoint="cases" defaultTab="all" select toolbar={{ noFilterOn: ['archived'] }} rowLink={(r) => `/cases/${r.id}`} actions={caseActions}
     columns={(d) => [...zoneCols(d),
       { key: 'case_number', label: 'Case Number', render: (r) => <>{r.case_number}{r.ref ? <span className="muted"> {r.ref}</span> : null}</> },
       { key: 'defects', label: 'Defects' },
@@ -339,8 +346,91 @@ export function Cases() {
       { key: 'last_date', label: d.lastLabel || 'Target/Compl. Date', render: (r) => d8(r.last_date), sortValue: (r) => r.last_date }]} />;
 }
 
+/* writeDefectListToolbarButtons: Assign To · Import (admin) · Update target dates (admin) · Archive (admin) */
+async function postConfirm(path, body) {
+  let r = await api(path, { method: 'POST', body });
+  if (r.confirm) { if (!window.confirm(r.confirm)) return null; r = await api(path, { method: 'POST', body: { ...body, confirmed: true } }); }
+  return r;
+}
+function targetDateItems({ pid, setMsg, refresh }, table) {
+  return [
+    { label: `Update target dates — download current (${table})`, icon: '⇩', onClick: async () => {
+      try { const r = await api(`/projects/${pid}/target-dates?table=${table}`); await downloadXlsx('Target Dates', [{ name: 'Sheet1', rows: r.rows }]); } catch (e) { setMsg({ error: true, text: e.message }); } } },
+    { label: `Update target dates — import new dates (${table})`, icon: '⇧', onClick: async () => {
+      const lines = await pickSheet(); if (!lines) return;
+      try { const r = await postConfirm(`/projects/${pid}/target-dates`, { table, lines }); if (r) { setMsg({ text: `${r.updated} target dates updated` }); refresh(); } } catch (e) { setMsg({ error: true, text: e.message }); } } },
+  ];
+}
+function defectActions(ctx) {
+  const { pid, sel, setMsg, setModal, refresh, setSel, data } = ctx;
+  const role = session.user?.role; const admin = role === 'admin';
+  const extra = [];
+  if (can(role, 'contractor')) extra.push({ icon: '👤', title: 'Assign To', onClick: () => {
+    if (!sel.length) { setMsg({ error: true, text: 'Please select at least one item from the list' }); return; }
+    setModal(<AssignPane pid={pid} ids={sel} onClose={() => setModal(null)} onDone={(n) => { setModal(null); setSel([]); setMsg({ text: `${n} defects assigned` }); refresh(); }} />);
+  } });
+  const more = [];
+  if (admin) {
+    more.push({ label: 'Import defects (Excel)', icon: '⇧', onClick: () => setModal(<ImportPane pid={pid} onClose={() => setModal(null)} onDone={(t) => { setModal(null); setMsg({ text: t }); refresh(); }} />) });
+    more.push(...targetDateItems(ctx, 'defects'));
+    if (data?.useCases === false) more.push({ label: 'Archive defects', icon: '🗄', onClick: async () => {
+      try { const r = await postConfirm(`/projects/${pid}/defects/archive`, { ids: sel }); if (r) { setSel([]); setMsg({ text: `${r.archived} defects archived` }); refresh(); } } catch (e) { setMsg({ error: true, text: e.message }); } } });
+  }
+  return { extra, more };
+}
+function caseActions(ctx) {
+  const { pid, sel, setMsg, refresh, setSel } = ctx;
+  const role = session.user?.role;
+  const more = [];
+  if (can(role, 'engineer')) more.push({ label: 'Archive cases', icon: '🗄', onClick: async () => {
+    if (!sel.length) { setMsg({ error: true, text: 'Please select at least one item from the list' }); return; }
+    try { const r = await postConfirm(`/projects/${pid}/cases/archive`, { ids: sel }); if (r) { setSel([]); setMsg({ text: `${r.archived} cases archived` }); refresh(); } } catch (e) { setMsg({ error: true, text: e.message }); } } });
+  if (role === 'admin') more.push(...targetDateItems(ctx, 'cases'));
+  return { more };
+}
+function AssignPane({ pid, ids, onClose, onDone }) {
+  const { data } = useApi(`/projects/${pid}/assignee-options`, [pid]);
+  const [type, setType] = useState('company'); const [v, setV] = useState(''); const [err, setErr] = useState('');
+  const list = (data || []).filter((a) => a.type === type);
+  return (
+    <div className="modal-back" onClick={onClose}><div className="modal" onClick={(e) => e.stopPropagation()}>
+      <h3 style={{ margin: 0 }}>Assign To</h3>
+      {err && <div className="alert error">{err}</div>}
+      <label className="field"><span>Assignee Type</span><select value={type} onChange={(e) => { setType(e.target.value); setV(''); }}>
+        <option value="company">Company</option><option value="group">Group</option><option value="person">Person</option></select></label>
+      <label className="field"><span>Assignee</span><select value={v} onChange={(e) => setV(e.target.value)}><option value="" />
+        {list.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+      <div className="modal-actions"><button className="btn" onClick={onClose}>Cancel</button>
+        <button className="btn primary" onClick={async () => { try { const r = await api(`/projects/${pid}/defects/assign`, { method: 'POST', body: { ids, assignee: v } }); onDone(r.updated); } catch (e) { setErr(e.message); } }}>Assign</button></div>
+    </div></div>
+  );
+}
+function ImportPane({ pid, onClose, onDone }) {
+  const [errs, setErrs] = useState(null); const [busy, setBusy] = useState(false);
+  const sample = async () => { const r = await api(`/projects/${pid}/defects/import-header`); await downloadXlsx('Import Defect Sample', [{ name: 'Sheet1', rows: [r.header] }]); };
+  const run = async () => {
+    const lines = await pickSheet(); if (!lines) return;
+    setBusy(true); setErrs(null);
+    try {
+      const r = await postConfirm(`/projects/${pid}/defects/import`, { lines });
+      if (r?.errors) setErrs(r.errors); else if (r) onDone(`${r.defects} defects and ${r.cases} cases imported`);
+    } catch (e) { setErrs([{ line: '', msg: e.message }]); }
+    setBusy(false);
+  };
+  return (
+    <div className="modal-back" onClick={onClose}><div className="modal" onClick={(e) => e.stopPropagation()}>
+      <h3 style={{ margin: 0 }}>Import Defects</h3>
+      <div className="muted">The Excel file to import has to follow the ‘Import Defect Sample’ template: same column names defined in the same order.<br />Note: the export Excel file generated in this page does not match the import template.</div>
+      <div style={{ display: 'flex', gap: 8 }}><button className="btn" onClick={sample}>Import Defect Sample.xlsx</button>
+        <button className="btn primary" disabled={busy} onClick={run}>{busy ? 'Importing…' : 'Import Excel'}</button></div>
+      {errs && <div className="alert error" style={{ maxHeight: 220, overflow: 'auto' }}>{errs.map((e, i) => <div key={i}>{e.line ? `Line ${e.line}: ` : ''}{e.msg}</div>)}</div>}
+      <div className="modal-actions"><button className="btn" onClick={onClose}>Close</button></div>
+    </div></div>
+  );
+}
+
 export function Defects() {
-  return <NvListScreen endpoint="defects" defaultTab="all" select rowLink={(r) => `/defects/${r.id}`}
+  return <NvListScreen endpoint="defects" defaultTab="all" select rowLink={(r) => `/defects/${r.id}`} actions={defectActions}
     columns={(d) => [...zoneCols(d),
       ...(d.showId ? [{ key: 'defect_id', label: 'Defect ID' }] : []),
       { key: 'location', label: 'Location' }, { key: 'type', label: 'Type' }, { key: 'description', label: 'Description' },

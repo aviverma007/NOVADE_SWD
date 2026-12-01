@@ -707,6 +707,7 @@ r.get('/cases/:id', wrap(async (req, res) => {
       completed: count(ST.COMPLETED), closed: count(ST.CLOSED), rejected: count(ST.REJECTED), comments: comments.length, photos: photos.length },
     canEdit: !R.readOnly, canComment: !R.readOnly, canCloseDefects: !R.readOnly && [ST.COMPLETED, ST.WIP].includes(c.status) && p.closeEnabled && R.canClose,
     canAddDefect: R.canCreate && !!unit,
+    canArchive: !R.readOnly && !c.archived && c.status === (p.closeEnabled ? ST.CLOSED : ST.COMPLETED),
   });
 }));
 
@@ -890,6 +891,205 @@ r.delete('/comments/:id', wrap(async (req, res) => {
   if (!(rights(req.user).isAdmin || mv(c.owner)[0] === req.user.name)) throw httpErr(403, 'You can only delete your own comments');
   await q('UPDATE nv.comments SET deleted_by=@u WHERE id=@id', { id: req.params.id, u: req.user.name });
   res.json({ ok: true });
+}));
+
+/* ================= Defects list actions: Assign To · Import · Update target dates · Archive ================= */
+const requireAdmin = (req) => { if (!rights(req.user).isAdmin) throw httpErr(403, 'Only administrators can do this'); };
+
+r.get('/projects/:pid/assignee-options', wrap(async (req, res) => res.json((await projectAssignees(req.params.pid)).map((a) => ({ id: a.id, name: a.name, type: a.type })))));
+
+/* assignToPane → onAssignTo: open defects only */
+r.post('/projects/:pid/defects/assign', wrap(async (req, res) => {
+  const R = rights(req.user);
+  if (R.readOnly) throw httpErr(403, 'Read only');
+  const p = await projectInfo(req.params.pid);
+  const ids = (req.body?.ids || []).map(String); const assignee = String(req.body?.assignee || '');
+  if (!ids.length) throw httpErr(400, 'Please select at least one item from the list');
+  if (!assignee) throw httpErr(400, 'Select an assignee');
+  const defects = (await q(`SELECT * FROM nv.defects WHERE project_id=@pid AND id IN (SELECT value FROM OPENJSON(@ids))`, { pid: p.id, ids: JSON.stringify(ids) })).map(mapDefect);
+  if (defects.some((d) => [ST.COMPLETED, ST.CLOSED].includes(d.status))) throw httpErr(409, 'You can only assign open defects');
+  let wip = 0;
+  for (const d of defects.filter((x) => x.contractorid !== assignee)) {
+    const owner = [mv(d.owner)[0] || d.lodgedby, assignee, ...mv(d.ccids)].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join('|');
+    await update('defect', d, { contractorid: assignee, owner }, req.user);
+    if (d.status === ST.WIP) wip++;
+  }
+  if (wip) {
+    const to = await assigneeEmails([assignee], p.id);
+    if (to.length) await queueEmail({ to, subject: `New Defects - ${p.name}`, kind: 'defect', linkedId: p.id,
+      html: mailHtml('New Defects', wip > 1 ? `${wip} defects have been assigned to you` : 'One defect has been assigned to you', [['Project', p.name]], `/p/${p.id}/defects?tab=wip`) });
+  }
+  await audit(req, 'defect.assign', 'project', p.id, { ids, assignee });
+  res.json({ ok: true, updated: defects.length });
+}));
+
+/* ImportDefects: same columns as Novade's "Import Defect Sample" */
+export const IMPORT_HEADER = ['Block', 'Level', 'Unit', 'Case Number', 'Case Status (NEW)', 'Defect status (NEW/ WIP/ REJECTED/ COMPLETED or CLOSED)',
+  'Location', 'Type', 'Subtype', 'Description', 'Contractor', 'Lodge Date', 'Lodged by', 'Confirmation Date', 'Confirmed by', 'Target Date',
+  'Completion Date', 'Completed by', 'Closing Date', 'Closed by', 'Rejected Date', 'Rejected by', 'Tag', 'Comment', 'Before Photo', 'After Photo'];
+const parseDate = (v) => {
+  if (v === undefined || v === null || v === '') return 0;
+  if (typeof v === 'number') return v > 100000000000 ? v : Math.round((v - 25569) * 86400000);   // Excel serial
+  const m = String(v).trim().match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})(?:[ T](\d{1,2}):(\d{2}))?/);
+  if (m) { const y = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]); return new Date(y, Number(m[2]) - 1, Number(m[1]), Number(m[4] || 0), Number(m[5] || 0)).getTime(); }
+  const t = Date.parse(v); return Number.isNaN(t) ? NaN : t;
+};
+r.get('/projects/:pid/defects/import-header', wrap(async (req, res) => {
+  const p = await projectInfo(req.params.pid);
+  res.json({ header: IMPORT_HEADER.map((h, i) => (i === 0 ? p.zone1 || h : i === 1 ? p.zone2 || h : i === 2 ? p.zone3 || h : h)) });
+}));
+r.post('/projects/:pid/defects/import', wrap(async (req, res) => {
+  requireAdmin(req);
+  const p = await projectInfo(req.params.pid);
+  const lines = req.body?.lines || [];   // array of arrays, first line = header
+  if (lines.length < 2) throw httpErr(400, 'The file has no data lines');
+  const head = lines[0].map((x) => String(x || '').trim().toLowerCase());
+  const want = IMPORT_HEADER.map((h, i) => (i === 0 ? p.zone1 || h : i === 1 ? p.zone2 || h : i === 2 ? p.zone3 || h : h));
+  const col = {};
+  for (let i = 0; i < want.length; i++) {
+    const k = head.indexOf(want[i].toLowerCase()); const alt = head.indexOf(IMPORT_HEADER[i].toLowerCase());
+    if (k < 0 && alt < 0) return res.json({ errors: [{ line: 1, msg: `Missing column "${want[i]}"` }] });
+    col[i] = k >= 0 ? k : alt;
+  }
+  const g = (line, i) => String(line[col[i]] ?? '').trim();
+  const raw = (line, i) => line[col[i]];
+  const units = await q('SELECT id, block, level, name FROM nv.units WHERE project_id=@pid', { pid: p.id });
+  const unitByKey = Object.fromEntries(units.map((u) => [[u.block || '', u.level || '', u.name || ''].join('|').toLowerCase(), u]));
+  const assignees = await projectAssignees(p.id);
+  const byName = Object.fromEntries(assignees.map((a) => [a.name.toLowerCase(), a.id]));
+  const existingCases = await q('SELECT id, unit_id, name, status FROM nv.cases WHERE project_id=@pid AND is_archived=0', { pid: p.id });
+  const ST_IN = { new: ST.NEW, wip: ST.WIP, completed: ST.COMPLETED, rejected: ST.REJECTED, closed: ST.CLOSED };
+  const errors = []; const out = []; const newCases = {};
+  lines.slice(1).forEach((line, idx) => {
+    if (!line.some((x) => String(x ?? '').trim())) return;
+    const ln = idx + 2;
+    const unit = unitByKey[[g(line, 0), g(line, 1), g(line, 2)].join('|').toLowerCase()];
+    if (!unit) errors.push({ line: ln, msg: `${p.zone3}: not found` });
+    const stIn = g(line, 5).toLowerCase(); const status = ST_IN[stIn];
+    if (!status) errors.push({ line: ln, msg: `Unrecognise status ${stIn}` });
+    const date = parseDate(raw(line, 11));
+    if (!date) errors.push({ line: ln, msg: 'Lodge date is missing' }); else if (Number.isNaN(date)) errors.push({ line: ln, msg: 'Lodge date could not be read' }); else if (date > Date.now()) errors.push({ line: ln, msg: 'Lodge date is in the future' });
+    const d = { unit, status, date, location: g(line, 6), type: /^other$/i.test(g(line, 7)) ? '' : g(line, 7), subtype: g(line, 8), description: g(line, 9), lodgedby: g(line, 12),
+      confirmationdate: parseDate(raw(line, 13)), confirmedby: g(line, 14), targetdate: parseDate(raw(line, 15)), completiondate: parseDate(raw(line, 16)), completedby: g(line, 17),
+      closingdate: parseDate(raw(line, 18)), closedby: g(line, 19), rejecteddate: parseDate(raw(line, 20)), rejectedby: g(line, 21), delay: g(line, 22), comment: g(line, 23) };
+    if (!d.lodgedby) errors.push({ line: ln, msg: 'Missing lodgedby' });
+    if (status === ST.COMPLETED && (!d.completiondate || !d.completedby)) errors.push({ line: ln, msg: 'Need to have both completion date and completed by' });
+    if (status === ST.CLOSED && (!d.closingdate || !d.closedby)) errors.push({ line: ln, msg: 'Need to have both closing date and closed by' });
+    if (status === ST.REJECTED && (!d.rejecteddate || !d.rejectedby)) errors.push({ line: ln, msg: 'Need to have both rejection date and rejected by' });
+    const ct = g(line, 10);
+    if (ct) { d.contractorid = byName[ct.toLowerCase()]; if (!d.contractorid) errors.push({ line: ln, msg: `Could not find contractor "${ct}"` }); }
+    const cn = g(line, 3);
+    if (cn && unit) {
+      const ex = existingCases.find((c) => c.unit_id === unit.id && c.name === cn);
+      if (ex) d.caseid = ex.id;
+      else { const k = `${unit.id}|${cn}`; newCases[k] = newCases[k] || { unit, name: cn, status: ST.NEW }; d.caseKey = k; }
+    }
+    out.push(d);
+  });
+  if (errors.length) return res.json({ errors });
+  if (!req.body.confirmed) return res.json({ confirm: `Confirm importing ${out.length} defects and ${Object.keys(newCases).length} cases` });
+  const caseIds = {};
+  for (const [k, c] of Object.entries(newCases)) {
+    const id = newId(); caseIds[k] = id;
+    await q(`INSERT INTO nv.cases(id, project_id, unit_id, name, status, owner, created_at, is_archived) VALUES (@id,@pid,@u,@n,@s,@o,SYSUTCDATETIME(),0)`,
+      { id, pid: p.id, u: c.unit.id, n: c.name, s: c.status, o: req.user.name });
+  }
+  for (const d of out) {
+    const id = newId(); const dt = (x) => (x ? new Date(x) : null);
+    await q(`INSERT INTO nv.defects(id, project_id, unit_id, case_id, status, priority, location, type, subtype, description, contractor_id, owner, lodged_by, created_at,
+               confirmed_at, confirmed_by, target_date, completed_at, completed_by, closed_at, closed_by, rejected_at, rejected_by, tags, is_archived, extra_json)
+             VALUES (@id,@pid,@u,@c,@s,0,@loc,@ty,@st,@de,@ct,@ow,@lb,@d,@ca,@cb,@td,@co,@cob,@cl,@clb,@rj,@rjb,@tg,0,@ex)`,
+    { id, pid: p.id, u: d.unit.id, c: d.caseid || caseIds[d.caseKey] || null, s: d.status, loc: d.location, ty: d.type, st: d.subtype, de: d.description,
+      ct: d.contractorid || '', ow: [d.lodgedby, d.contractorid].filter(Boolean).join('|'), lb: d.lodgedby, d: dt(d.date), ca: dt(d.confirmationdate), cb: d.confirmedby || null,
+      td: dt(d.targetdate), co: dt(d.completiondate), cob: d.completedby || null, cl: dt(d.closingdate), clb: d.closedby || null, rj: dt(d.rejecteddate), rjb: d.rejectedby || null,
+      tg: d.delay || null, ex: JSON.stringify({ phase: p.phase & 3, imported: true }) });
+    if (d.comment) await insertComment({ projectid: p.id, defectid: id, owner: d.lodgedby, comment: d.comment });
+  }
+  await audit(req, 'defect.import', 'project', p.id, { defects: out.length, cases: Object.keys(newCases).length });
+  res.json({ ok: true, defects: out.length, cases: Object.keys(newCases).length });
+}));
+
+/* showUpdateTargetDatesPane: download current dates, upload new ones */
+r.get('/projects/:pid/target-dates', wrap(async (req, res) => {
+  requireAdmin(req);
+  const p = await projectInfo(req.params.pid);
+  const table = req.query.table === 'cases' ? 'cases' : 'defects';
+  const head = ['id', p.zone1, p.zone2, p.zone3];
+  if (table === 'cases') {
+    const rows = await q(`SELECT c.id, u.block, u.level, u.name AS unit, c.name, c.status, c.start_date, c.target_date FROM nv.cases c LEFT JOIN nv.units u ON u.id=c.unit_id
+      WHERE c.project_id=@pid AND c.is_archived=0 ORDER BY c.status`, { pid: p.id });
+    return res.json({ rows: [[...head, 'Name', 'Status', 'Target Completion Date'],
+      ...rows.map((x) => [x.id, x.block, x.level, x.unit, x.name, defectStatusLabel(x.status, ms(x.start_date)), x.target_date ? new Date(x.target_date).toLocaleDateString('en-GB') : ''])] });
+  }
+  const rows = await q(`SELECT d.id, u.block, u.level, u.name AS unit, c.name AS cname, c.start_date, d.type, d.subtype, d.description, d.status, d.target_date
+    FROM nv.defects d LEFT JOIN nv.units u ON u.id=d.unit_id LEFT JOIN nv.cases c ON c.id=d.case_id WHERE d.project_id=@pid AND d.is_archived=0 ORDER BY d.case_id`, { pid: p.id });
+  res.json({ rows: [[...head, 'Case', 'Type', 'Subtype', 'Description', 'Status', 'Target Completion Date'],
+    ...rows.map((x) => [x.id, x.block, x.level, x.unit, x.cname || '', x.type, x.subtype, x.description, defectStatusLabel(x.status, ms(x.start_date)), x.target_date ? new Date(x.target_date).toLocaleDateString('en-GB') : ''])] });
+}));
+r.post('/projects/:pid/target-dates', wrap(async (req, res) => {
+  requireAdmin(req);
+  const p = await projectInfo(req.params.pid);
+  const table = req.body?.table === 'cases' ? 'cases' : 'defects';
+  const lines = req.body?.lines || [];
+  const head = (lines[0] || []).map((x) => String(x || '').trim());
+  const iId = head.indexOf('id'); const iDate = head.indexOf('Target Completion Date');
+  if (iId < 0) throw httpErr(400, 'Missing column id');
+  if (iDate < 0) throw httpErr(400, 'Missing column Target Completion Date');
+  const items = lines.slice(1).filter((l) => l[iId]);
+  if (!req.body.confirmed) return res.json({ confirm: `Update ${items.length} items?` });
+  let n = 0;
+  for (const l of items) {
+    const t = parseDate(l[iDate]);
+    if (Number.isNaN(t)) continue;
+    const rec = table === 'cases' ? await getCase(String(l[iId])) : await getDefect(String(l[iId])).catch(() => null);
+    if (!rec || rec.projectid !== p.id) continue;
+    await update(table === 'cases' ? 'case' : 'defect', rec, { targetdate: t || null }, req.user);
+    n++;
+  }
+  await audit(req, 'targetdates.import', 'project', p.id, { table, n });
+  res.json({ ok: true, updated: n });
+}));
+
+/* Archive: final-stage defects / cases go to the archive (units keep the archived counters like Novade) */
+async function archive(p, cases, defects) {
+  const byUnit = {};
+  const bump = (u, k, n = 1) => { byUnit[u] = byUnit[u] || { d: 0, c: 0, r: 0, h: 0 }; byUnit[u][k] += n; };
+  defects.forEach((d) => { if (d.status === ST.REJECTED) bump(d.unitid, 'r'); else bump(d.unitid, 'd'); if (d.priority) bump(d.unitid, 'h'); });
+  cases.forEach((c) => bump(c.unitid, 'c'));
+  if (defects.length) await q(`UPDATE nv.defects SET is_archived=1 WHERE id IN (SELECT value FROM OPENJSON(@ids))`, { ids: JSON.stringify(defects.map((d) => d.id)) });
+  if (cases.length) await q(`UPDATE nv.cases SET is_archived=1 WHERE id IN (SELECT value FROM OPENJSON(@ids))`, { ids: JSON.stringify(cases.map((c) => c.id)) });
+  for (const [u, k] of Object.entries(byUnit)) {
+    await q(`UPDATE nv.units SET defects_archived=ISNULL(defects_archived,0)+@d, cases_archived=ISNULL(cases_archived,0)+@c,
+      rejected_archived=ISNULL(rejected_archived,0)+@r, high_prio_archived=ISNULL(high_prio_archived,0)+@h WHERE id=@u`, { u, ...k });
+  }
+}
+r.post('/projects/:pid/defects/archive', wrap(async (req, res) => {
+  requireAdmin(req);
+  const p = await projectInfo(req.params.pid);
+  const final = p.closeEnabled ? ST.CLOSED : ST.COMPLETED;
+  const ids = req.body?.ids || [];
+  const defects = (await q(`SELECT * FROM nv.defects WHERE project_id=@pid AND is_archived=0 AND status IN (@f, @r) AND id IN (SELECT value FROM OPENJSON(@ids))`,
+    { pid: p.id, f: final, r: ST.REJECTED, ids: JSON.stringify(ids) })).map(mapDefect);
+  if (!defects.length) throw httpErr(400, `Select ${STATUS_LABEL[final]} or Rejected defects to archive`);
+  if (!req.body.confirmed) return res.json({ confirm: defects.length === 1 ? 'This will archive this defect. Proceed?' : `This will archive ${defects.length} defects. Proceed?` });
+  await archive(p, [], defects);
+  await audit(req, 'defect.archive', 'project', p.id, { n: defects.length });
+  res.json({ ok: true, archived: defects.length });
+}));
+r.post('/projects/:pid/cases/archive', wrap(async (req, res) => {
+  const R = rights(req.user);
+  if (R.readOnly) throw httpErr(403, 'Read only');
+  const p = await projectInfo(req.params.pid);
+  const final = p.closeEnabled ? ST.CLOSED : ST.COMPLETED;
+  const ids = req.body?.ids || [];
+  const cases = (await q(`SELECT * FROM nv.cases WHERE project_id=@pid AND is_archived=0 AND status=@f AND id IN (SELECT value FROM OPENJSON(@ids))`,
+    { pid: p.id, f: final, ids: JSON.stringify(ids) })).map(mapCase);
+  if (!cases.length) throw httpErr(400, `Only ${STATUS_LABEL[final]} cases can be archived`);
+  if (!req.body.confirmed) return res.json({ confirm: cases.length === 1 ? 'This will archive this case and its defects. Proceed?' : `This will archive ${cases.length} cases and their defects. Proceed?` });
+  const defects = (await q(`SELECT * FROM nv.defects WHERE is_archived=0 AND case_id IN (SELECT value FROM OPENJSON(@ids))`, { ids: JSON.stringify(cases.map((c) => c.id)) })).map(mapDefect);
+  await archive(p, cases, defects);
+  await audit(req, 'case.archive', 'project', p.id, { n: cases.length });
+  res.json({ ok: true, archived: cases.length });
 }));
 
 export default r;

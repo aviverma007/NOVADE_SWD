@@ -1,3 +1,4 @@
+import { downloadXlsx } from './excel.js';
 import { useLastApiError } from '../hooks.js';
 /* Novade-style list: right-aligned "1-100 of N [page ▾] ›" + "⋯" table menu
    (Export Excel · Copy table · Change table width · Reset sorting · Unfreeze top row · Columns display). */
@@ -42,12 +43,7 @@ function TableMenu({ columns, rows, hidden, setHidden, wide, setWide, frozen, se
   }, [open]);
   const vis = columns.filter((c) => !hidden.includes(c.key) && c.label);
   const exportExcel = () => {
-    const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
-    const html = `<html><head><meta charset="utf-8"></head><body><table border="1"><tr>${vis.map((c) => `<th>${esc(c.label)}</th>`).join('')}</tr>${
-      (rows || []).map((r) => `<tr>${vis.map((c) => `<td>${esc(cellText(c, r))}</td>`).join('')}</tr>`).join('')}</table></body></html>`;
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([html], { type: 'application/vnd.ms-excel' }));
-    a.download = `${title || 'export'}.xls`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    downloadXlsx(title || 'export', [{ name: 'Sheet1', rows: [vis.map((c) => (typeof c.label === 'string' ? c.label : c.key)), ...(rows || []).filter((r) => !r.__custom).map((r) => vis.map((c) => cellText(c, r)))] }]);
     setOpen(false);
   };
   const copy = () => {
@@ -144,14 +140,9 @@ export default function NvTable({ columns, rows, total, page = 1, onPage, onRow,
 export const d8 = (v) => (v ? new Date(v).toLocaleDateString('en-GB') : '');
 export const d8t = (v) => (v ? `${new Date(v).toLocaleDateString('en-GB')} ${new Date(v).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` : '');
 
-/* CSV download of the rows currently shown (Novade "Export") */
+/* Excel download of the rows currently shown (Novade "Export") */
 export function exportCsv(filename, columns, rows) {
-  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const text = [columns.map((c) => esc(c.label)).join(','),
-    ...rows.map((r) => columns.map((c) => esc(c.csv ? c.csv(r) : r[c.key])).join(','))].join('\r\n');
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob(['﻿' + text], { type: 'text/csv' }));
-  a.download = filename.endsWith('.csv') ? filename : `${filename}.csv`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  const cols = columns.filter((c) => typeof c.label === 'string');
+  return downloadXlsx(filename.replace(/\.csv$/, ''), [{ name: 'Sheet1', rows: [cols.map((c) => c.label), ...rows.map((r) => cols.map((c) => {
+    const v = c.csv ? c.csv(r) : r[c.key]; return v === null || v === undefined ? '' : typeof v === 'object' ? '' : v; }))] }]);
 }
