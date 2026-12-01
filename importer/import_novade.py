@@ -10,8 +10,8 @@ Loads a Novade export (novade_export.json) into the NOVADE_SWD SQL Server databa
 Connection values can also come from env vars: DB_SERVER, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME.
 
 The export file is a JSON array of {"name": "<novade table>", "columns": {...}, "items": [...]}.
-Run database/01_schema.sql first. The import truncates and reloads every nv.* data table
-(app_users and audit_log are left untouched), so it can be re-run any time with a newer export.
+Run database/01_schema.sql first. The import reloads every Novade table; app users, the audit log and
+forms/photos created in the new app are kept, so it can be re-run with a newer export during the changeover.
 """
 import argparse
 import json
@@ -115,10 +115,20 @@ def run(data, L):
     T = {t["name"]: t.get("items") or [] for t in data if t.get("name")}
     g = lambda n: T.get(n, [])
 
-    print("Clearing existing data ...")
+    print("Clearing existing Novade data (forms and photos created in the app are kept) ...")
+    keep_app = {
+        "form_values": "WHERE form_id NOT IN (SELECT id FROM nv.forms WHERE source = 'app')",
+        "form_history": "WHERE form_id NOT IN (SELECT id FROM nv.forms WHERE source = 'app')",
+        "forms": "WHERE source <> 'app'",
+        "files": "WHERE local_path IS NULL",
+    }
     for t in DATA_TABLES:
-        L.cur.execute(f"DELETE FROM nv.{t}")
+        L.cur.execute(f"DELETE FROM nv.{t} {keep_app.get(t, '')}")
     L.conn.commit()
+    L.cur.execute("SELECT id FROM nv.forms")
+    existing_forms = {r[0] for r in L.cur.fetchall()}
+    L.cur.execute("SELECT id FROM nv.files")
+    existing_files = {r[0] for r in L.cur.fetchall()}
 
     print("Loading ...")
     links = set()
@@ -237,6 +247,8 @@ def run(data, L):
     # forms + values + history
     forms, values, hist = [], [], []
     for x in g("forms.forms"):
+        if x["id"] in existing_forms:
+            continue
         owners = pipe(x.get("owner"))
         owner_co = next((o for o in owners if o in company_ids), None)
         hj = js(x.get("history")) or []
@@ -331,7 +343,7 @@ def run(data, L):
              [(x["id"], s(x.get("name"), 300), s(x.get("mime"), 100), s(x.get("linkedtable")), s(x.get("linkedrecid")),
                s(x.get("folderid")), s(x.get("owner")), i(x.get("size"), None), ts(x.get("date")), i(x.get("kind"), None),
                s(x.get("planid")), s(x.get("geo")), s(x.get("description"), 500), s(x.get("externalurl"), 1000))
-              for x in g("system.files")])
+              for x in g("system.files") if x["id"] not in existing_files])
     for x in g("novadeprojects.moduledashboards"):
         for p in pipe(x.get("projectids")):
             links.add(("dashboard", x["id"], p))
@@ -343,6 +355,13 @@ def run(data, L):
              [("global", str(x["id"])[:200], s(x.get("name")), s(x.get("value"))) for x in g("system.globalsettings")])
 
     L.insert("nv.project_links", ["entity", "entity_id", "project_id"], sorted(links))
+
+    # keep running numbers ahead of forms already raised in the app
+    L.cur.execute("""UPDATE t SET counter = m.mx FROM nv.templates t
+                     JOIN (SELECT template_id, MAX(TRY_CAST(counter AS INT)) AS mx FROM nv.forms
+                           WHERE source = 'app' GROUP BY template_id) m ON m.template_id = t.id
+                     WHERE m.mx > t.counter""")
+    L.conn.commit()
 
     # raw lossless archive of everything
     raw = []

@@ -1,0 +1,55 @@
+import { Router } from 'express';
+import bcrypt from 'bcryptjs';
+import { q } from '../db.js';
+import { requireRole, audit, ROLES } from '../auth.js';
+
+const r = Router();
+const wrap = (fn) => (req, res, next) => fn(req, res).catch(next);
+r.use(requireRole('admin'));
+
+r.get('/users', wrap(async (_req, res) => {
+  res.json(await q(`SELECT u.id, u.email, u.name, u.role, u.is_active, u.last_login_at, u.created_at, c.name AS company
+                    FROM nv.app_users u LEFT JOIN nv.companies c ON c.id=u.company_id ORDER BY u.name`));
+}));
+
+r.post('/users', wrap(async (req, res) => {
+  const { email, name, password, role = 'viewer', company_id = null } = req.body || {};
+  if (!email || !name || !password || password.length < 8)
+    return res.status(400).json({ error: 'Name, email and a password of 8+ characters are required' });
+  if (!ROLES.includes(role)) return res.status(400).json({ error: 'Invalid role' });
+  const [exists] = await q('SELECT id FROM nv.app_users WHERE email=@email', { email });
+  if (exists) return res.status(409).json({ error: 'Email already exists' });
+  const [u] = await q(`INSERT INTO nv.app_users(email, name, password_hash, role, company_id)
+                       OUTPUT inserted.id VALUES (@email,@name,@h,@role,@company)`,
+    { email, name, h: await bcrypt.hash(password, 10), role, company: company_id || null });
+  await audit(req, 'user.create', 'app_user', u.id, { email, role });
+  res.status(201).json({ id: u.id });
+}));
+
+r.put('/users/:id', wrap(async (req, res) => {
+  const { role, is_active, password, company_id } = req.body || {};
+  const id = Number(req.params.id);
+  if (role !== undefined) {
+    if (!ROLES.includes(role)) return res.status(400).json({ error: 'Invalid role' });
+    await q('UPDATE nv.app_users SET role=@role WHERE id=@id', { id, role });
+  }
+  if (is_active !== undefined) await q('UPDATE nv.app_users SET is_active=@a WHERE id=@id', { id, a: is_active ? 1 : 0 });
+  if (company_id !== undefined) await q('UPDATE nv.app_users SET company_id=@c WHERE id=@id', { id, c: company_id || null });
+  if (password) {
+    if (password.length < 8) return res.status(400).json({ error: 'Password must be 8+ characters' });
+    await q('UPDATE nv.app_users SET password_hash=@h WHERE id=@id', { id, h: await bcrypt.hash(password, 10) });
+  }
+  await audit(req, 'user.update', 'app_user', id, { role, is_active, company_id, password: !!password });
+  res.json({ ok: true });
+}));
+
+r.get('/audit', wrap(async (_req, res) => {
+  res.json(await q(`SELECT TOP 300 a.*, u.name AS user_name FROM nv.audit_log a
+                    LEFT JOIN nv.app_users u ON u.id=a.app_user_id ORDER BY a.id DESC`));
+}));
+
+r.get('/import-log', wrap(async (_req, res) => {
+  res.json(await q('SELECT * FROM nv.import_log ORDER BY id'));
+}));
+
+export default r;
