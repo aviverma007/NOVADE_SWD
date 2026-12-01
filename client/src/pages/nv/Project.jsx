@@ -190,7 +190,7 @@ export function UnitList({ common }) {
         <div className="filter-actions"><button className="btn sm" onClick={() => setFlt({ block: '', level: '' })}>Clear</button></div>
       </div>}
       <NvTable columns={cols} rows={data?.rows} total={data?.total} page={pg} onPage={setPg} sort={sort} onSort={setSort}
-        onRow={(r) => nav(`/units/${r.id}${pickMode ? `?new=${pickMode}` : ''}`)} />
+        onRow={(r) => nav(pickMode === 'defect' ? `/units/${r.id}/new-defect` : `/units/${r.id}${pickMode ? `?new=${pickMode}` : ''}`)} />
     </>
   );
 }
@@ -327,7 +327,7 @@ export function DefectByUnits() {
 }
 
 export function Cases() {
-  return <NvListScreen endpoint="cases" defaultTab="all" select toolbar={{ noFilterOn: ['archived'] }}
+  return <NvListScreen endpoint="cases" defaultTab="all" select toolbar={{ noFilterOn: ['archived'] }} rowLink={(r) => `/cases/${r.id}`}
     columns={(d) => [...zoneCols(d),
       { key: 'case_number', label: 'Case Number', render: (r) => <>{r.case_number}{r.ref ? <span className="muted"> {r.ref}</span> : null}</> },
       { key: 'defects', label: 'Defects' },
@@ -340,7 +340,7 @@ export function Cases() {
 }
 
 export function Defects() {
-  return <NvListScreen endpoint="defects" defaultTab="all" select
+  return <NvListScreen endpoint="defects" defaultTab="all" select rowLink={(r) => `/defects/${r.id}`}
     columns={(d) => [...zoneCols(d),
       ...(d.showId ? [{ key: 'defect_id', label: 'Defect ID' }] : []),
       { key: 'location', label: 'Location' }, { key: 'type', label: 'Type' }, { key: 'description', label: 'Description' },

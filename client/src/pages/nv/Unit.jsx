@@ -8,9 +8,10 @@ import { useApi } from '../../hooks.js';
 import { api, can, session } from '../../api.js';
 import NvTable, { d8t, exportCsv } from '../../components/NvTable.jsx';
 import { NvWait } from '../../components/ui.jsx';
+import { pickFiles, Dialog } from './Defect.jsx';
 
-const DS = { 0: 'New', 1: 'Pending', 2: 'WIP', 3: 'Rectified', 4: 'Completed', 7: 'Closed', 8: 'Rejected' };
-const CS = { 0: 'New', 1: 'Pending Start', 2: 'WIP', 3: 'Completed', 7: 'Closed', 9: 'Reopen' };
+const DS = { 1: 'New', 2: 'WIP', 3: 'Reopen', 4: 'Rectified', 5: 'Completed', 7: 'Closed', 8: 'Rejected', 9: 'Pending Start' };
+const CS = DS;
 const SORTS = [['new', 'Date (Newest on top)'], ['old', 'Date (Oldest on top)'], ['group', 'Group'], ['priority', 'Priority']];
 
 export function LocalImg({ id, alt = '' }) {
@@ -93,6 +94,18 @@ function AddContact({ unitId, onDone, onClose }) {
   );
 }
 
+function UnitComment({ unitId, onClose, onDone }) {
+  const [v, setV] = useState(''); const [err, setErr] = useState('');
+  return (
+    <Dialog title="Add Comment" okLabel="Save" onClose={onClose} onOk={async () => {
+      if (!v.trim()) { setErr('Comment can not be empty'); return; }
+      try { await api(`/units/${unitId}/comments`, { method: 'POST', body: { comment: v } }); onDone(); } catch (e) { setErr(e.message); } }}>
+      {err && <div className="alert error">{err}</div>}
+      <textarea autoFocus rows={5} className="nv-textarea" value={v} onChange={(e) => setV(e.target.value)} />
+    </Dialog>
+  );
+}
+
 export default function UnitView() {
   const { id } = useParams();
   const nav = useNavigate();
@@ -105,6 +118,8 @@ export default function UnitView() {
   const [pg, setPg] = useState(1);
   const [pick, setPick] = useState(false);
   const [contact, setContact] = useState(false);
+  const [comment, setComment] = useState(false);
+  const comments = useApi(`/units/${id}/comments`, [id]);
   const [msg, setMsg] = useState('');
   const role = session.user?.role;
 
@@ -154,10 +169,15 @@ export default function UnitView() {
 
   const canAdd = can(role, 'contractor');
   const addMenu = [
-    { label: 'Defects', icon: '⊗', onClick: () => setMsg('New defects are raised with an NCR / QNCR form on this unit.') },
-    { label: 'Files/Photos', icon: '📎', onClick: () => setMsg('Photos are attached inside a form (open the form → Files).') },
+    { label: 'Defects', icon: '⊗', onClick: () => nav(`/units/${id}/new-defect`) },
+    { label: 'Files/Photos', icon: '📎', onClick: async () => {
+      const files = await pickFiles('image/*,application/pdf');
+      if (!files.length) return;
+      setMsg('Uploading…');
+      try { for (const f of files) await api(`/units/${id}/files`, { method: 'POST', body: f }); setMsg(''); setSp({ tab: 'photos' }); photos.reload(); } catch (e) { setMsg(e.message); }
+    } },
     { label: 'Form', icon: '🗎', onClick: () => { setSp({ tab: 'forms' }); setPick(true); } },
-    { label: 'Comment', icon: '💬', onClick: () => setMsg('Comments are added inside the form you are working on.') },
+    { label: 'Comment', icon: '💬', onClick: () => setComment(true) },
   ];
   const more = [{ label: 'Copy link', icon: '🔗', onClick: () => navigator.clipboard?.writeText(window.location.href) }];
   const sortMenu = SORTS.map(([k, l]) => ({ label: `${(sort || 'group') === k ? '✓ ' : ''}${l}`, onClick: () => setSort(k) }));
@@ -210,12 +230,15 @@ export default function UnitView() {
       {(tab === 'archive' || tab === 'photos') && <><div className="unit-cap">Cluster {u.block}, Floor {u.level}</div>
         {tab === 'photos' && <div className="unit-name">Photos</div>}</>}
       {msg && <div className="alert info">{msg}</div>}
+      {comment && <UnitComment unitId={id} onClose={() => setComment(false)} onDone={() => { setComment(false); comments.reload(); }} />}
 
       {tab === 'defects' && <NvTable defaultSort="location:asc" rows={rows} error={other.error} select selected={sel} onSelect={setSel} title={`${u.name}_defects`}
+        onRow={(r) => nav(`/defects/${r.id}`)} rowColor={(r) => (r.priority ? 'red' : null)}
         columns={[{ key: 'location', label: 'Location' }, { key: 'type', label: 'Type' }, { key: 'description', label: 'Description' },
           { key: 'status', label: 'Status', render: (r) => DS[r.status] ?? r.status }, { key: 'created_at', label: 'Lodge Date', render: (r) => d8t(r.created_at), sortValue: (r) => r.created_at }]} />}
 
       {tab === 'cases' && <NvTable defaultSort="case_number:asc" rows={rows} error={other.error} select selected={sel} onSelect={setSel} title={`${u.name}_cases`}
+        onRow={(r) => nav(`/cases/${r.id}`)}
         columns={[{ key: 'case_number', label: 'Case Number' }, { key: 'status', label: 'Status', render: (r) => CS[r.status] ?? r.status },
           { key: 'lodged_by', label: 'Lodged By' }, { key: 'created_at', label: 'Lodge Date', render: (r) => d8t(r.created_at), sortValue: (r) => r.created_at }]} />}
 
@@ -240,6 +263,11 @@ export default function UnitView() {
         );
       }))}
 
+      {tab === 'info' && comments.data?.length > 0 && <div style={{ marginBottom: 16 }}>
+        <div className="dv-sec">Comments ({comments.data.length})</div>
+        <NvTable pager={false} rows={comments.data} defaultSort="date:asc" columns={[
+          { key: 'comment', label: 'Comment', width: '70%', render: (r) => <span style={{ whiteSpace: 'pre-wrap' }}>{r.comment}</span> },
+          { key: 'date', label: 'Date', render: (r) => d8t(r.date), sortValue: (r) => r.date }, { key: 'author', label: 'Author' }]} /></div>}
       {tab === 'info' && <>
         <NvTable defaultSort="name:asc" rows={rows} error={other.error} title={`${u.name}_contacts`}
           columns={[{ key: 'name', label: 'Name' }, { key: 'email', label: 'Email' }, { key: 'mobile', label: 'Mobile' }, { key: 'role', label: 'Role' }]} />

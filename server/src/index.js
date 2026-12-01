@@ -12,6 +12,8 @@ import formRoutes from './routes/forms.js';
 import libraryRoutes from './routes/library.js';
 import adminRoutes from './routes/admin.js';
 import novadeRoutes from './routes/novade.js';
+import qualityRoutes from './routes/quality.js';
+import { startMailer } from './mail.js';
 import { q } from './db.js';
 
 const app = express();
@@ -33,6 +35,7 @@ app.use('/api', requireAuth, projectRoutes);
 app.use('/api', requireAuth, formRoutes);
 app.use('/api', requireAuth, libraryRoutes);
 app.use('/api', requireAuth, novadeRoutes);
+app.use('/api', requireAuth, qualityRoutes);
 app.use('/api/admin', requireAuth, adminRoutes);
 
 // serve the built React app (client/dist) from the same port in production
@@ -52,4 +55,4 @@ migrate()
   .catch((e) => console.error('Database upgrade failed:', e.message))
   .then(() => seedAdmin())
   .catch((e) => console.error('Admin seed failed:', e.message))
-  .finally(() => app.listen(port, () => console.log(`NOVADE_SWD API on http://localhost:${port}`)));
+  .finally(() => { startMailer(); app.listen(port, () => console.log(`NOVADE_SWD API on http://localhost:${port}`)); });

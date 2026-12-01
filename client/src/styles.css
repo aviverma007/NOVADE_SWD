@@ -437,3 +437,19 @@ a.chip:hover { text-decoration: none; background: #eef1f6; }
 @media print { .fv-nav, .fv-nav-open { display: none; } }
 
 .fv-table .lnk { color: #2c6bd6; }
+
+/* ---------- defects & cases (viewDefect / viewCase) ---------- */
+.nv-chip { display: inline-block; color: #fff; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 3px; vertical-align: middle; }
+.dv-info td.l, .dv-edit td.l { padding-left: 8px; width: 30%; }
+.dv-edit input:not([type=checkbox]), .dv-edit select, .dv-edit textarea { width: 100%; max-width: 520px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: #fff; }
+.dv-sec { background: #e7ebf1; border-radius: 8px; font-weight: 650; padding: 9px 14px; margin: 10px 0 8px; font-size: 13.5px; }
+.nv-textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; resize: vertical; box-sizing: border-box; }
+.lnk-x { border: 0; background: transparent; color: #b33; cursor: pointer; margin-left: 6px; font-size: 12px; }
+.photo-cell.add { cursor: pointer; border-style: dashed; } .photo-cell.add .im { font-size: 14px; color: var(--accent); }
+.cc-pick { position: relative; max-width: 520px; }
+.cc-chips { min-height: 34px; border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; display: flex; flex-wrap: wrap; gap: 4px; cursor: pointer; background: #fff; }
+.cc-chip { background: #e9edf3; border-radius: 12px; padding: 2px 8px; font-size: 12px; } .cc-chip b { margin-left: 6px; cursor: pointer; }
+.cc-list { position: absolute; z-index: 30; top: 100%; left: 0; right: 0; background: #fff; border: 1px solid #c2c3c5; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,.2); max-height: 300px; overflow: auto; padding: 6px; }
+.cc-list input[type=text], .cc-list input:not([type]) { width: 100%; box-sizing: border-box; padding: 6px; margin-bottom: 4px; border: 1px solid var(--line); border-radius: 6px; }
+.cc-list label { display: flex; gap: 6px; padding: 4px; font-size: 13px; cursor: pointer; } .cc-list label:hover { background: #f1f1f1; }
+.unit-top .fv-actions .nv-btn:disabled { opacity: .6; }

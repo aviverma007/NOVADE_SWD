@@ -57,10 +57,10 @@ export async function loadProjectData(project, { block, level, includeArchive = 
   const id = project.id;
   const [cases, defects, units, comments] = await Promise.all([
     q(`SELECT id, project_id, unit_id, name, ref, status, company_id, owner, created_at, confirmed_at, confirmed_by, start_date, target_date,
-              completed_at, completed_by, closed_at, closed_by, requested_at, is_archived, extra_json FROM nv.cases WHERE project_id=@id ${includeArchive ? '' : 'AND is_archived=0'}`, { id }),
+              completed_at, completed_by, closed_at, closed_by, requested_at, is_archived, tags, extra_json FROM nv.cases WHERE project_id=@id ${includeArchive ? '' : 'AND is_archived=0'}`, { id }),
     q(`SELECT id, project_id, unit_id, case_id, number, name, status, priority, location, type, subtype, description, contractor_id, owner, lodged_by,
               created_at, confirmed_at, confirmed_by, target_date, rectified_at, completed_at, completed_by, closed_at, closed_by, rejected_at,
-              is_archived, extra_json FROM nv.defects WHERE project_id=@id ${includeArchive ? '' : 'AND is_archived=0'}`, { id }),
+              is_archived, tags, extra_json FROM nv.defects WHERE project_id=@id ${includeArchive ? '' : 'AND is_archived=0'}`, { id }),
     q(`SELECT u.id, u.name, u.block, u.level, u.rank_no, u.ref, u.unit_type_id, u.status_id, u.handover_date, u.defects_archived, u.cases_archived,
               u.rejected_archived, u.high_prio_archived, u.options_json, ut.name AS unit_type
        FROM nv.units u LEFT JOIN nv.unit_types ut ON ut.id=u.unit_type_id WHERE u.project_id=@id`, { id }),
@@ -71,13 +71,13 @@ export async function loadProjectData(project, { block, level, includeArchive = 
     id: c.id, projectid: c.project_id, unitid: c.unit_id, name: c.name || '', ref: c.ref, status: c.status, companyid: c.company_id,
     owner: c.owner, date: ms(c.created_at), confirmationdate: ms(c.confirmed_at), confirmedby: c.confirmed_by, startdate: ms(c.start_date),
     targetdate: ms(c.target_date), completiondate: ms(c.completed_at), completedby: c.completed_by, closingdate: ms(c.closed_at),
-    closedby: c.closed_by, requestdate: ms(c.requested_at), request: Number(e.request || 0), delay: e.delay || '', archived: !!c.is_archived }; });
+    closedby: c.closed_by, requestdate: ms(c.requested_at), request: Number(e.request || 0), delay: c.tags || e.delay || '', archived: !!c.is_archived }; });
   const D2 = defects.map((d) => { const e = ex(d); return {
     id: d.id, projectid: d.project_id, unitid: d.unit_id, caseid: d.case_id || '', number: d.number, name: d.name, status: d.status,
     priority: d.priority || 0, location: d.location, type: d.type || '', subtype: d.subtype || '', description: d.description,
     contractorid: d.contractor_id || '', owner: d.owner, lodgedby: d.lodged_by, date: ms(d.created_at), confirmationdate: ms(d.confirmed_at),
     confirmedby: d.confirmed_by, targetdate: ms(d.target_date), rectifieddate: ms(d.rectified_at), completiondate: ms(d.completed_at),
-    completedby: d.completed_by, closingdate: ms(d.closed_at), closedby: d.closed_by, rejecteddate: ms(d.rejected_at), delay: e.delay || '',
+    completedby: d.completed_by, closingdate: ms(d.closed_at), closedby: d.closed_by, rejecteddate: ms(d.rejected_at), delay: d.tags || e.delay || '',
     archived: !!d.is_archived }; });
   let U = units.map((u) => ({ id: u.id, name: u.name, rank: u.rank_no || 0, ref: u.ref || '', tags: (() => { try { return (JSON.parse(u.options_json || '{}').tags || ''); } catch { return ''; } })(), block: u.block || '', level: u.level || '', typeid: u.unit_type_id, unit_type: u.unit_type,
     statusid: u.status_id || '', handoverdate: ms(u.handover_date), defectsarch: u.defects_archived || 0, casesarch: u.cases_archived || 0,

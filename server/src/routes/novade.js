@@ -210,10 +210,10 @@ r.get('/units/:id/tab/:tab', wrap(async (req, res) => {
   const ord = { old: 'created_at ASC', group: 'type, subtype, created_at DESC', priority: 'priority DESC, created_at DESC' }[req.query.sort] || 'created_at DESC';
   if (tab === 'defects') {
     const st = req.query.status; const ty = req.query.type;
-    return res.json(await q(`SELECT id, location, type, subtype, description, status, priority, created_at FROM nv.defects
+    return res.json(await q(`SELECT id, number, location, type, subtype, description, status, priority, created_at FROM nv.defects
       WHERE unit_id=@id AND is_archived=0 ${st ? 'AND status=@st' : ''} ${ty ? 'AND type=@ty' : ''} ORDER BY ${ord}`, { id, st: Number(st) || 0, ty: ty || '' }));
   }
-  if (tab === 'cases') return res.json(await q(`SELECT id, ref AS case_number, status, owner AS lodged_by, created_at FROM nv.cases WHERE unit_id=@id AND is_archived=0 ORDER BY created_at DESC`, { id }));
+  if (tab === 'cases') return res.json(await q(`SELECT id, name AS case_number, status, start_date, owner AS lodged_by, created_at FROM nv.cases WHERE unit_id=@id AND is_archived=0 ORDER BY created_at DESC`, { id }));
   if (tab === 'forms') return res.json(await unitForms(id));
   if (tab === 'info') return res.json(await q(`SELECT id, name, email, mobile, role FROM nv.unit_contacts WHERE unit_id=@id ORDER BY name`, { id }));
   if (tab === 'drawing') return res.json(await q(`SELECT ut.plan_file_id, ut.name, fi.name AS file_name, fi.local_path FROM nv.units u JOIN nv.unit_types ut ON ut.id=u.unit_type_id LEFT JOIN nv.files fi ON fi.id=ut.plan_file_id WHERE u.id=@id`, { id }));
@@ -227,8 +227,13 @@ r.get('/units/:id/tab/:tab', wrap(async (req, res) => {
     const nm = Object.fromEntries(names.map((x) => [x.id, x.name]));
     return res.json(ids.map((k) => ({ template_id: k, template_name: nm[k] || k, n: (arch[k][0] || 0) + (arch[k][1] || 0) })));
   }
-  if (tab === 'photos') return res.json(await q(`SELECT fi.id, fi.name, fi.created_at, CASE WHEN fi.local_path IS NULL THEN 0 ELSE 1 END AS is_local
-      FROM nv.files fi JOIN nv.forms f ON fi.form_ref = f.id WHERE f.unit_id=@id ORDER BY fi.created_at DESC`, { id }));
+  if (tab === 'photos') return res.json(await q(`SELECT * FROM (
+      SELECT fi.id, fi.name, fi.created_at, CASE WHEN fi.local_path IS NULL THEN 0 ELSE 1 END AS is_local, 'form' AS src
+      FROM nv.files fi JOIN nv.forms f ON fi.form_ref = f.id WHERE f.unit_id=@id
+      UNION ALL SELECT fi.id, fi.name, fi.created_at, CASE WHEN fi.local_path IS NULL THEN 0 ELSE 1 END, 'unit'
+      FROM nv.files fi WHERE fi.linked_table='novadetrack.units' AND fi.linked_id=@id
+      UNION ALL SELECT fi.id, fi.name, fi.created_at, CASE WHEN fi.local_path IS NULL THEN 0 ELSE 1 END, 'defect'
+      FROM nv.files fi JOIN nv.defects d ON fi.linked_table='novadetrack.defects' AND fi.linked_id=d.id WHERE d.unit_id=@id) x ORDER BY created_at DESC`, { id }));
   res.status(404).json({ error: 'Unknown tab' });
 }));
 

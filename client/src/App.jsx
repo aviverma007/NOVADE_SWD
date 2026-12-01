@@ -9,6 +9,8 @@ import TemplateDetail from './pages/TemplateDetail.jsx';
 import Directory from './pages/Directory.jsx';
 import Admin from './pages/Admin.jsx';
 import UnitView, { UnitEdit } from './pages/nv/Unit.jsx';
+import { DefectView, DefectEdit, NewDefect, CaseView, CaseEdit } from './pages/nv/Defect.jsx';
+import { DefectReport, CaseReport } from './pages/nv/Report.jsx';
 import { HomeProjects, HomeMyActions, HomeDashboard, RecycleBin, Support } from './pages/nv/Home.jsx';
 import {
   Overview, ProjMyActions, UnitList, Mismatch, DefectsDashboard, DefectByUnits, Cases, Defects, Assignees,
@@ -25,6 +27,8 @@ export default function App() {
     <ChromeProvider>
       <Routes>
         <Route path="/login" element={<Login />} />
+        <Route path="/report/defect/:id" element={<Private><DefectReport /></Private>} />
+        <Route path="/report/case/:id" element={<Private><CaseReport /></Private>} />
         <Route path="/change-password" element={<Private><ChangePassword /></Private>} />
         <Route element={<Private><Layout /></Private>}>
           {/* home */}
@@ -55,6 +59,11 @@ export default function App() {
           {/* details */}
           <Route path="units/:id" element={<UnitView />} />
           <Route path="units/:id/edit" element={<UnitEdit />} />
+          <Route path="units/:id/new-defect" element={<NewDefect />} />
+          <Route path="defects/:id" element={<DefectView />} />
+          <Route path="defects/:id/edit" element={<DefectEdit />} />
+          <Route path="cases/:id" element={<CaseView />} />
+          <Route path="cases/:id/edit" element={<CaseEdit />} />
           <Route path="forms/:id" element={<FormDetail />} />
           <Route path="templates/:id" element={<TemplateDetail />} />
           <Route path="directory" element={<Directory />} />
