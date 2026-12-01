@@ -364,52 +364,31 @@ const templateMenu = (nav, pid, templates) => [{ header: true, label: 'Select a 
 export function FormsDashboard() {
   const { pid } = useParams();
   const nav = useNavigate();
-  const [tab, setTab] = useState('By Action');
-  const { data } = useApi(`/projects/${pid}/forms-dashboard`, [pid]);
+  const [sp, setSp] = useSearchParams();
+  const tab = sp.get('tab') || 'byaction';
+  const params = Object.fromEntries(['block', 'level', 'template', 'templates'].filter((k) => sp.get(k)).map((k) => [k, sp.get(k)]));
+  const { data, error } = useScreen(`/projects/${pid}/nv/forms-dashboard/${tab}${qs(params)}`);
   const tpls = useApi(`/templates?project=${pid}`, [pid]);
-  usePageChrome({ switchProject: true, onAdd: templateMenu(nav, pid, tpls.data), onFilter: () => nav(`/p/${pid}/forms`), extra: [{ icon: '⇅', title: 'Sort by', onClick: () => {} }],
-    tabs: FD_TABS.map((t) => ({ key: t, label: t })), tab, onTab: setTab }, [tab, tpls.data]);
-  if (!data) return <><Cap pid={pid} /><NvWait /></>;
-  const pct = (v) => (data.plot.units ? `${Math.round((v / data.plot.units) * 10000) / 100}%` : '0%');
-  return (
-    <>
-      <Cap pid={pid} /><div className="nv-title">{tab}</div>
-      {tab === 'By Action' && <><div className="ar-label">ACTIVITIES</div><div className="ar-row">
-        <div onClick={() => nav(`/p/${pid}/forms?state=draft`)}>Draft<b>{n(data.act.draft)}</b></div>
-        <div onClick={() => nav(`/p/${pid}/forms?state=open`)}>In Progress<b>{n(data.act.in_progress)}</b></div>
-        <div>Today<b>{n(data.act.today)}</b></div>
-        <div onClick={() => nav(`/p/${pid}/forms?state=rejected`)}>Rejected<b>{n(data.act.rejected)}</b></div></div></>}
-      {tab === 'By Plot' && <>
-        <div className="ar-row">
-          <div>No Form ({data.plot.noform})<b>{pct(data.plot.noform)}</b></div><div>WIP ({data.plot.wip})<b>{pct(data.plot.wip)}</b></div>
-          <div>All Closed ({data.plot.closed})<b className="zero">{pct(data.plot.closed)}</b></div><div>Rejected ({data.plot.rejected})<b>{pct(data.plot.rejected)}</b></div>
-          <div>Total Units<b>{n(data.plot.units)}</b></div>
-        </div>
-        <div className="chips" style={{ marginBottom: 10 }}>{Object.entries({ noform: 'No Form', wip: 'WIP', closed: 'All Closed', rejected: 'Rejected' }).map(([k, l]) => <span key={k} className="chip"><span style={{ display: 'inline-block', width: 10, height: 10, background: PLOT_COLORS[k], borderRadius: 2, marginRight: 6 }} />{l}</span>)}</div>
-        {data.grid.map((c) => <div key={c.cluster} className="nv-card" style={{ marginBottom: 10 }}><b>Cluster: {c.cluster}</b>
-          <div className="plot-grid">{c.units.map((u) => <span key={u.id} title={u.st} style={{ background: PLOT_COLORS[u.st] }} onClick={() => nav(`/units/${u.id}?tab=forms`)}>{u.plot}</span>)}</div></div>)}
-      </>}
-      {tab === 'By Type' && <NvTable rows={data.byType} rowKey="template_name" columns={[{ key: 'template_name', label: 'Template' }, { key: 'draft', label: 'Draft', align: 'r' }, { key: 'in_progress', label: 'In Progress', align: 'r' }, { key: 'closed', label: 'Closed', align: 'r' }, { key: 'rejected', label: 'Rejected', align: 'r' }, { key: 'total', label: 'Total', align: 'r' }]} />}
-      {tab === 'By Date' && <ResponsiveContainer width="100%" height={320}><BarChart data={data.byDate.slice(-24)}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="month" tick={{ fontSize: 10 }} /><YAxis /><Tooltip /><Legend /><Bar dataKey="created" name="Created" fill="#3d6fd6" /><Bar dataKey="closed" name="Closed" fill="#2f9e6f" /></BarChart></ResponsiveContainer>}
-      {tab === 'By User' && <><div className="muted small">Forms in Draft State are not included.</div>
-        <NvTable rows={data.byUser} rowKey="name" columns={[{ key: 'name', label: 'User' }, { key: 'in_progress', label: 'In Progress', align: 'r' }, { key: 'closed', label: 'Closed', align: 'r' }, { key: 'rejected', label: 'Rejected', align: 'r' }, { key: 'total', label: 'Total', align: 'r' }]} /></>}
-    </>
-  );
+  const set = (patch) => { const o = Object.fromEntries(sp.entries()); Object.entries(patch).forEach(([k, v]) => { if (v === '' || v == null) delete o[k]; else o[k] = v; }); setSp(o); };
+  usePageChrome({
+    order: ['back', 'project', 'add', 'filter', 'sort', 'export'],
+    switchProject: true,
+    onAdd: templateMenu(nav, pid, tpls.data), addLabel: 'New',
+    filterPanel: { value: { block: sp.get('block') || '', level: sp.get('level') || '' }, onChange: (v) => set({ block: v.block, level: v.level }),
+      fields: (data?.filters || []).map((f) => ({ ...f, icon: '▢' })) },
+    sortMenu: tab === 'byunit' ? [{ label: 'Sort by name', onClick: () => {} }, { label: 'Sort by rank', onClick: () => {} }] : null,
+    onExport: data?.toolbar?.export ? () => exportBlocks(`${pid}_forms_${tab}`, data.blocks) : null,
+    tabs: (data?.tabs || []).map((x) => ({ key: x.key, label: x.label })), tab, onTab: (k) => setSp({ tab: k }),
+  }, [pid, tab, data, tpls.data, sp.toString()]);
+  if (!data) return <NvWait error={error} />;
+  return <Blocks blocks={data.blocks} onSelect={(id, v) => set({ [id]: v })} />;
 }
 
-const FBU_TABS = [['all', 'All'], ['noform', 'No Form'], ['wip', 'With WIP Forms'], ['closed', 'All Forms Closed'], ['rejected', 'Rejected']];
 export function FormsByUnits() {
-  const { pid } = useParams();
-  const nav = useNavigate();
-  const [tab, setTab] = useState('all');
-  const [pg, setPg] = useState(1);
-  const { data } = useApi(`/projects/${pid}/forms-by-units?tab=${tab}&page=${pg}`, [pid, pg, tab]);
-  const tpls = useApi(`/templates?project=${pid}`, [pid]);
-  const cols = [{ key: 'cluster', label: 'Cluster' }, { key: 'floor', label: 'Floor' }, { key: 'plot', label: 'Plot' }, { key: 'draft', label: 'Draft', align: 'r' }, { key: 'in_progress', label: 'In Progress', align: 'r' }, { key: 'closed', label: 'Closed', align: 'r' }, { key: 'rejected', label: 'Rejected', align: 'r' }];
-  usePageChrome({ onFilter: () => {}, onAdd: templateMenu(nav, pid, tpls.data), onExport: () => exportCsv('forms_by_plot', cols, data?.rows || []),
-    tabs: FBU_TABS.map(([k, l]) => ({ key: k, label: data?.counts ? `${l} (${data.counts[k]})` : l })), tab, onTab: (t) => { setTab(t); setPg(1); } }, [data, tab, tpls.data]);
-  const title = FBU_TABS.find(([k]) => k === tab)[1];
-  return <><Cap pid={pid} /><div className="nv-title">Forms by Plot: {title}</div><NvTable columns={cols} rows={data?.rows} total={data?.total} page={pg} onPage={setPg} onRow={(r) => nav(`/units/${r.id}?tab=forms`)} /></>;
+  return <NvListScreen endpoint="forms-by-units" defaultTab="all"
+    rowLink={(r) => `/units/${r.id}?tab=forms`}
+    columns={(d) => [...zoneCols(d), { key: 'draft', label: 'Draft' }, { key: 'in_progress', label: 'In Progress' },
+      { key: 'closed', label: 'Closed' }, { key: 'rejected', label: 'Rejected' }]} />;
 }
 
 const ST_TABS = [['', 'All', 'all'], ['draft', 'Draft', 'draft'], ['open', 'In Progress', 'open'], ['closed', 'Closed', 'closed'], ['rejected', 'Rejected', 'rejected']];
@@ -430,7 +409,7 @@ export function FormsStatus() {
   const { data } = useApi(`/forms${qs({ project: pid, state, page: pg, size: 100, search: ds, sort, archived: archived ? 1 : '', ...flt })}`, [pid, state, pg, ds, sort, flt, archived]);
   const cols = [{ key: 'name', label: 'Name', render: (r) => r.form_no, csv: (r) => r.form_no }, { key: 'cluster', label: 'Cluster', render: (r) => r.block, csv: (r) => r.block }, { key: 'floor', label: 'Floor', render: (r) => r.level, csv: (r) => r.level },
     { key: 'plot', label: 'Plot', render: (r) => r.unit_name, csv: (r) => r.unit_name }, { key: 'template', label: 'Template Name', render: (r) => r.template_name, csv: (r) => r.template_name },
-    ...(state === '' ? [{ key: 'status', label: 'Status', render: (r) => r.status_name, csv: (r) => r.status_name }] : []),
+    ...(state === '' || state === 'open' ? [{ key: 'status', label: 'Status', render: (r) => r.status_name, csv: (r) => r.status_name }] : []),
     { key: 'created', label: 'Date Created', render: (r) => d8(r.created_at), csv: (r) => d8(r.created_at) }, { key: 'submitted', label: 'Date Submitted', render: (r) => d8(r.submitted_at), csv: (r) => d8(r.submitted_at) }];
   const c = counts.data || {};
   usePageChrome({ onFilter: () => setShowFilter((s) => !s), filterActive: showFilter || !!(flt.template || flt.company || flt.from || flt.to),

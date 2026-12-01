@@ -83,7 +83,7 @@ function UnitGrid({ b, nav }) {
     </div>));
 }
 
-export function Blocks({ blocks, onToggle, onCheck, checks = {} }) {
+export function Blocks({ blocks, onToggle, onCheck, onSelect, checks = {} }) {
   const nav = useNavigate();
   const out = [];
   let boxes = [];
@@ -120,6 +120,13 @@ export function Blocks({ blocks, onToggle, onCheck, checks = {} }) {
     else if (b.t === 'cols') out.push(
       <div key={i} className="nvb-cols"><div><Blocks blocks={b.left} onToggle={onToggle} /></div><div><Blocks blocks={b.right} onToggle={onToggle} /></div></div>);
     else if (b.t === 'unitgrid') out.push(<UnitGrid key={i} b={b} nav={nav} />);
+    else if (b.t === 'select') out.push(
+      <label key={i} className="nvb-select"><span>{b.label}</span>
+        {b.multi
+          ? <select multiple size={6} value={b.value ? b.value.split('|') : []} onChange={(e) => onSelect?.(b.id, [...e.target.selectedOptions].map((o) => o.value).join('|'))}>
+              {b.options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+          : <select value={b.value} onChange={(e) => onSelect?.(b.id, e.target.value)}>{b.options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>}
+      </label>);
     else if (b.t === 'table') out.push(
       <table key={i} className="nv-table nvb-table"><thead><tr>{b.columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
         <tbody>{b.rows.map((r, j) => (
