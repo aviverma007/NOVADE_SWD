@@ -38,12 +38,13 @@ export default function Layout() {
   const [collapsed, setCollapsed] = useState(false);
   const [pop, setPop] = useState(null);
   const [apiErr, setApiErr] = useState(null);
+  const [fpOpen, setFpOpen] = useState(false);
   useEffect(() => {
     const h = (e) => setApiErr(e.detail);
     window.addEventListener('api-error', h);
     return () => window.removeEventListener('api-error', h);
   }, []);
-  useEffect(() => { setApiErr(null); }, [loc.pathname, loc.search]);
+  useEffect(() => { setApiErr(null); setFpOpen(false); }, [loc.pathname, loc.search]);
   const m = loc.pathname.match(/^\/p\/([^/]+)/);
   const [pid, setPid] = useState(m ? m[1] : '');
 
@@ -81,8 +82,10 @@ export default function Layout() {
   const moreMenu = [
     ...(chrome.more || []),
     { label: 'Print', icon: '🖶', onClick: () => window.print() },
-    { label: 'Refresh', icon: '⟳', onClick: () => window.location.reload() },
+    { label: 'Refresh', icon: '⟳', onClick: () => { setApiErr(null); window.dispatchEvent(new Event('nv-refresh')); } },
   ];
+  const fp = chrome.filterPanel;
+  const hasFilter = fp && Object.values(fp.value || {}).some((v) => v !== '' && v != null);
   const showBack = chrome.back !== undefined ? !!chrome.back : !!pid;
 
   return (
@@ -94,13 +97,18 @@ export default function Layout() {
           <span className="brand-name" onClick={() => nav('/')}>SWD Quality</span>
         </div>
         <div className="nv-toolbar">
+          {chrome.onSave ? <button className="save-fab" title="Save" onClick={chrome.onSave}>✓</button> : <>
           {showBack && <button className="tb-btn" title="Back" onClick={() => (typeof chrome.back === 'function' ? chrome.back() : nav(-1))}>←</button>}
           {pid && chrome.switchProject && <button className="tb-btn" title="Switch project" onClick={(e) => open(e, projectSwitch)}>💼</button>}
-          {chrome.onAdd && <button className="tb-btn" title={chrome.addLabel || 'New'} onClick={(e) => (Array.isArray(chrome.onAdd) ? open(e, chrome.onAdd) : chrome.onAdd(e))}>＋</button>}
-          {chrome.onFilter && <button className={`tb-btn${chrome.filterActive ? ' on' : ''}`} title="Filter" onClick={chrome.onFilter}>⏷</button>}
+          {(chrome.onFilter || chrome.filterPanel) && <button className={`tb-btn${chrome.filterActive || hasFilter ? ' on' : ''}`} title="Filter"
+            onClick={() => (chrome.filterPanel ? setFpOpen((o) => !o) : chrome.onFilter())}>⏷</button>}
+          {chrome.sortMenu && <button className="tb-btn" title="Sort by" onClick={(e) => open(e, chrome.sortMenu)}>⇅</button>}
           {(chrome.extra || []).map((b, i) => <button key={i} className="tb-btn" title={b.title} onClick={(e) => (Array.isArray(b.onClick) ? open(e, b.onClick) : b.onClick(e))}>{b.icon}</button>)}
+          {chrome.onAdd && <button className="tb-btn" title={chrome.addLabel || 'Add'} onClick={(e) => (Array.isArray(chrome.onAdd) ? open(e, chrome.onAdd) : chrome.onAdd(e))}>＋</button>}
+          {chrome.onEdit && <button className="tb-btn" title="Edit" onClick={chrome.onEdit}>✎</button>}
           {chrome.onExport && <button className="tb-btn" title="Export" onClick={(e) => (Array.isArray(chrome.onExport) ? open(e, chrome.onExport) : chrome.onExport(e))}>⇩</button>}
           <button className="tb-btn" title="More" onClick={(e) => open(e, moreMenu)}>⋮</button>
+          </>}
         </div>
         <div className="nv-search">
           <span>🔍</span>
@@ -160,10 +168,19 @@ export default function Layout() {
             ))}
           </div>
         )}
-        <div className="nv-content">
+        <div className="nv-content" style={{ position: 'relative' }}>
+          {fp && fpOpen && <div className="filter-panel">
+            <div className="fp-head"><button onClick={() => setFpOpen(false)}>✕</button>Filter by</div>
+            <div className="fp-grid">{fp.fields.map((f) => (
+              <label key={f.key}><span>{f.icon}</span>{f.label}
+                <select value={fp.value?.[f.key] ?? ''} onChange={(e) => fp.onChange({ ...fp.value, [f.key]: e.target.value })}>
+                  <option value="">All</option>{f.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select></label>))}
+              <div><button className="clear" onClick={() => fp.onChange({})}>Clear All Filters</button></div>
+            </div></div>}
           {apiErr && <div className="alert error" style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
             <span>Could not load data — {apiErr}</span>
-            <button className="btn sm" onClick={() => window.location.reload()}>Retry</button></div>}
+            <button className="btn sm" onClick={() => { setApiErr(null); window.dispatchEvent(new Event('nv-refresh')); }}>Retry</button></div>}
           <Outlet context={{ setProject: (id) => { if (id && id !== pid) setPid(id); } }} />
         </div>
       </main>

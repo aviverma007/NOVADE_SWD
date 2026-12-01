@@ -8,7 +8,7 @@ import FormDetail from './pages/FormDetail.jsx';
 import TemplateDetail from './pages/TemplateDetail.jsx';
 import Directory from './pages/Directory.jsx';
 import Admin from './pages/Admin.jsx';
-import UnitView from './pages/nv/Unit.jsx';
+import UnitView, { UnitEdit } from './pages/nv/Unit.jsx';
 import { HomeProjects, HomeMyActions, HomeDashboard, RecycleBin, Support } from './pages/nv/Home.jsx';
 import {
   Overview, ProjMyActions, UnitList, Mismatch, DefectsDashboard, DefectByUnits, Cases, Defects, Assignees,
@@ -54,6 +54,7 @@ export default function App() {
           <Route path="p/:pid/recycle-bin" element={<ProjectRecycle />} />
           {/* details */}
           <Route path="units/:id" element={<UnitView />} />
+          <Route path="units/:id/edit" element={<UnitEdit />} />
           <Route path="forms/:id" element={<FormDetail />} />
           <Route path="templates/:id" element={<TemplateDetail />} />
           <Route path="directory" element={<Directory />} />

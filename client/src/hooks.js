@@ -5,7 +5,7 @@ import { api } from './api.js';
 export function useApi(path, deps = []) {
   const [state, setState] = useState({ data: null, error: null, loading: true });
   const load = useCallback(() => {
-    if (!path) return;
+    if (!path) { setState({ data: null, error: null, loading: false }); return; }
     setState((s) => ({ ...s, loading: true, error: null }));
     api(path)
       .then((data) => setState({ data, error: null, loading: false }))
@@ -13,6 +13,12 @@ export function useApi(path, deps = []) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, ...deps]);
   useEffect(() => { load(); }, [load]);
+  // ⋮ → Refresh / Retry re-fetch every list on the page without reloading the browser
+  useEffect(() => {
+    const h = () => load();
+    window.addEventListener('nv-refresh', h);
+    return () => window.removeEventListener('nv-refresh', h);
+  }, [load]);
   return { ...state, reload: load };
 }
 
@@ -27,8 +33,10 @@ export function useLastApiError() {
   const [err, setErr] = useState(null);
   useEffect(() => {
     const h = (e) => setErr(e.detail);
+    const clr = () => setErr(null);
     window.addEventListener('api-error', h);
-    return () => window.removeEventListener('api-error', h);
+    window.addEventListener('nv-refresh', clr);
+    return () => { window.removeEventListener('api-error', h); window.removeEventListener('nv-refresh', clr); };
   }, []);
   return err;
 }

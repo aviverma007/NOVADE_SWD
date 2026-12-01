@@ -199,29 +199,125 @@ r.get('/projects/:id/unitlist', wrap(async (req, res) => {
 /* unit detail tabs: Defects · Cases · Forms · Info · Drawing · Archive · Photos */
 r.get('/units/:id/tab/:tab', wrap(async (req, res) => {
   const { id, tab } = req.params;
-  if (tab === 'defects') return res.json(await q(`SELECT id, location, type, subtype, description, status, created_at FROM nv.defects WHERE unit_id=@id ORDER BY created_at DESC`, { id }));
-  if (tab === 'cases') return res.json(await q(`SELECT id, ref AS case_number, status, owner AS lodged_by, created_at FROM nv.cases WHERE unit_id=@id ORDER BY created_at DESC`, { id }));
-  if (tab === 'forms') {
-    // every template available on this unit type, with its form (or "Not created")
-    const [[u]] = [await q('SELECT unit_type_id FROM nv.units WHERE id=@id', { id })];
-    const rows = await q(`
-      SELECT t.id AS template_id, t.name AS template_name, g.name AS group_name,
-             f.id, f.form_no, f.status_name, f.status_no, f.is_closed, f.created_at, ISNULL(f.owner_company, f.owner_name) AS creator,
-             (SELECT COUNT(*) FROM nv.forms x WHERE x.unit_id=@id AND x.template_id=t.id AND x.is_deleted=0) AS n
-      FROM (SELECT DISTINCT template_id FROM nv.unit_type_templates WHERE unit_type_id=@ut
-            UNION SELECT DISTINCT template_id FROM nv.forms WHERE unit_id=@id) tt
-      JOIN nv.templates t ON t.id=tt.template_id LEFT JOIN nv.template_groups g ON g.id=t.group_id
-      OUTER APPLY (SELECT TOP 1 v.* FROM nv.v_forms v WHERE v.unit_id=@id AND v.template_id=t.id ORDER BY v.created_at DESC) f
-      ORDER BY CASE WHEN f.id IS NULL THEN 1 ELSE 0 END, t.name`, { id, ut: u?.unit_type_id || '' });
-    const done = rows.filter((x) => x.is_closed).length;
-    return res.json({ rows, progress: rows.length ? Math.round((done / rows.length) * 10000) / 100 : 0 });
+  // sort menu: Date (Newest on top) | Date (Oldest on top) | Group | Priority
+  const ord = { old: 'created_at ASC', group: 'type, subtype, created_at DESC', priority: 'priority DESC, created_at DESC' }[req.query.sort] || 'created_at DESC';
+  if (tab === 'defects') {
+    const st = req.query.status; const ty = req.query.type;
+    return res.json(await q(`SELECT id, location, type, subtype, description, status, priority, created_at FROM nv.defects
+      WHERE unit_id=@id AND is_archived=0 ${st ? 'AND status=@st' : ''} ${ty ? 'AND type=@ty' : ''} ORDER BY ${ord}`, { id, st: Number(st) || 0, ty: ty || '' }));
   }
-  if (tab === 'info') return res.json(await q(`SELECT u.*, ut.name AS unit_type FROM nv.units u LEFT JOIN nv.unit_types ut ON ut.id=u.unit_type_id WHERE u.id=@id`, { id }));
+  if (tab === 'cases') return res.json(await q(`SELECT id, ref AS case_number, status, owner AS lodged_by, created_at FROM nv.cases WHERE unit_id=@id AND is_archived=0 ORDER BY created_at DESC`, { id }));
+  if (tab === 'forms') return res.json(await unitForms(id));
+  if (tab === 'info') return res.json(await q(`SELECT id, name, email, mobile, role FROM nv.unit_contacts WHERE unit_id=@id ORDER BY name`, { id }));
   if (tab === 'drawing') return res.json(await q(`SELECT ut.plan_file_id, ut.name, fi.name AS file_name, fi.local_path FROM nv.units u JOIN nv.unit_types ut ON ut.id=u.unit_type_id LEFT JOIN nv.files fi ON fi.id=ut.plan_file_id WHERE u.id=@id`, { id }));
-  if (tab === 'archive') return res.json(await q(`SELECT template_name, COUNT(*) AS n FROM nv.v_forms WHERE unit_id=@id AND is_archived=1 GROUP BY template_name ORDER BY template_name`, { id }));
+  if (tab === 'archive') {
+    // Novade: tiles from units.formsarch {templateId: [closedArchived, rejectedArchived]}
+    const [u] = await q('SELECT forms_archive_json FROM nv.units WHERE id=@id', { id });
+    let arch = {}; try { arch = JSON.parse(u?.forms_archive_json || '{}'); } catch { /* ignore */ }
+    const ids = Object.keys(arch).filter((k) => (arch[k][0] || 0) + (arch[k][1] || 0) > 0);
+    if (!ids.length) return res.json([]);
+    const names = await q(`SELECT id, LTRIM(RTRIM(name)) AS name FROM nv.templates WHERE id IN (SELECT value FROM OPENJSON(@ids))`, { ids: JSON.stringify(ids) });
+    const nm = Object.fromEntries(names.map((x) => [x.id, x.name]));
+    return res.json(ids.map((k) => ({ template_id: k, template_name: nm[k] || k, n: (arch[k][0] || 0) + (arch[k][1] || 0) })));
+  }
   if (tab === 'photos') return res.json(await q(`SELECT fi.id, fi.name, fi.created_at, CASE WHEN fi.local_path IS NULL THEN 0 ELSE 1 END AS is_local
       FROM nv.files fi JOIN nv.forms f ON fi.form_ref = f.id WHERE f.unit_id=@id ORDER BY fi.created_at DESC`, { id }));
   res.status(404).json({ error: 'Unknown tab' });
+}));
+
+/* Unit "Forms" tab exactly as Novade builds it (buildUnitFormsMap + getUnitFormsScore):
+   - Mandatory Forms = unit type's templates, sorted by name; one row per live form,
+     else "Closed, Archived" / "Rejected, Archived" from units.formsarch, else "Not created".
+   - Other templates with live forms follow as their own groups.
+   - Progress = sum over mandatory templates of step score / (states+1). */
+async function unitForms(id) {
+  const [u] = await q('SELECT unit_type_id, forms_archive_json FROM nv.units WHERE id=@id', { id });
+  if (!u) return { groups: [], progress: 0, color: 'red' };
+  let arch = {}; try { arch = JSON.parse(u.forms_archive_json || '{}'); } catch { /* ignore */ }
+  const tpls = await q(`
+    SELECT t.id, LTRIM(RTRIM(t.name)) AS name, utt.kind, ISNULL(g.rank_no, 1000) AS grank,
+           (SELECT COUNT(*) FROM nv.workflow_states s WHERE s.template_id=t.id) AS states
+    FROM nv.templates t JOIN nv.unit_type_templates utt ON utt.template_id=t.id AND utt.unit_type_id=@ut
+    LEFT JOIN nv.template_groups g ON g.id=t.group_id`, { ut: u.unit_type_id || '' });
+  const forms = await q(`
+    SELECT v.id, v.template_id, LTRIM(RTRIM(v.template_name)) AS template_name, v.form_no, v.status_no, v.status_name, v.is_closed,
+           v.created_at, ISNULL(v.owner_company, v.owner_name) AS creator,
+           (SELECT TOP 1 s.next_action FROM nv.workflow_states s WHERE s.template_id=v.template_id AND s.status_no=v.status_no) AS next_action,
+           (SELECT COUNT(*) FROM nv.workflow_states s WHERE s.template_id=v.template_id) AS states
+    FROM nv.v_forms v WHERE v.unit_id=@id AND ISNULL(v.is_archived,0)=0 ORDER BY v.created_at DESC`, { id });
+  const color = (f) => (f.status_no < 0 ? 'red' : f.status_no === 0 ? 'orange' : f.is_closed ? 'green' : 'yellow');
+  const label = (f) => (f.status_no < 0 ? 'Rejected' : f.status_no === 0 && !f.status_name ? 'Draft' : f.status_name || 'Submitted');
+  const row = (f) => ({ id: f.id, template_id: f.template_id, name: `${f.template_name} ${f.form_no || ''}`.trim(), status: label(f),
+    created_at: f.created_at, creator: f.creator, color: color(f) });
+  const byTpl = {};
+  forms.forEach((f) => { (byTpl[f.template_id] = byTpl[f.template_id] || []).push(f); });
+
+  const byName = (a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+  const mandatory = tpls.filter((x) => x.kind === 'default').sort((a, b) => (a.grank - b.grank) || byName(a, b));
+  const mandIds = new Set(mandatory.map((x) => x.id));
+  let max = 0; let score = 0; const items = [];
+  for (const tp of mandatory) {
+    const full = tp.states ? tp.states + 1 : 2;
+    max += full;
+    const list = byTpl[tp.id] || [];
+    const a = arch[tp.id] || [0, 0];
+    if (!list.length) {
+      if ((a[0] || 0) > 0) { score += full; items.push({ template_id: tp.id, name: tp.name, status: 'Closed, Archived', color: 'green' }); }
+      else if ((a[1] || 0) > 0) items.push({ template_id: tp.id, name: tp.name, status: 'Rejected, Archived', color: 'red' });
+      else items.push({ template_id: tp.id, name: tp.name, status: 'Not created', create: true });
+    } else {
+      const last = list[0];   // newest
+      score += (last.status_no > 0 && !last.next_action) ? full : Math.min(Math.max(last.status_no, 0) + 1, full);
+      [...list].sort((x, y) => new Date(x.created_at) - new Date(y.created_at)).forEach((f) => items.push(row(f)));
+    }
+  }
+  if (score > max) score = max;
+  const groups = [{ key: 'mandatory', name: 'Mandatory Forms', items }];
+  Object.entries(byTpl).filter(([k]) => !mandIds.has(k))
+    .sort((a, b) => a[1][0].template_name.localeCompare(b[1][0].template_name))
+    .forEach(([k, list]) => groups.push({ key: k, name: list[0].template_name, template_id: k, items: list.map(row) }));
+  const progress = max ? Math.round((10000 * score) / max) / 100 : 0;
+  return { groups, progress, color: score >= max && max ? 'green' : score === 0 ? 'red' : 'yellow',
+    count: forms.length, templates: tpls.map((x) => ({ id: x.id, name: x.name })).sort((a, b) => a.name.localeCompare(b.name)) };
+}
+
+/* Info tab: contacts */
+r.post('/units/:id/contacts', wrap(async (req, res) => {
+  const { name, email, mobile, role } = req.body || {};
+  if (!name || !String(name).trim()) return res.status(400).json({ error: 'Name is required' });
+  await q(`INSERT INTO nv.unit_contacts (unit_id, name, email, mobile, role) VALUES (@id, @name, @email, @mobile, @role)`,
+    { id: req.params.id, name: String(name).trim(), email: email || null, mobile: mobile || null, role: role || null });
+  res.json({ ok: true });
+}));
+r.delete('/units/:id/contacts/:cid', wrap(async (req, res) => {
+  await q('DELETE FROM nv.unit_contacts WHERE unit_id=@id AND id=@cid', { id: req.params.id, cid: Number(req.params.cid) });
+  res.json({ ok: true });
+}));
+
+/* ✎ Edit unit: Final Inspection Date (Included) + Target Completion Date per mandatory template */
+r.get('/units/:id/edit', wrap(async (req, res) => {
+  const [u] = await q('SELECT id, name, project_id, unit_type_id, final_inspection_date FROM nv.units WHERE id=@id', { id: req.params.id });
+  if (!u) return res.status(404).json({ error: 'Unit not found' });
+  const rows = await q(`
+    SELECT t.id AS template_id, LTRIM(RTRIM(t.name)) AS name, tt.target_date
+    FROM nv.unit_type_templates utt JOIN nv.templates t ON t.id=utt.template_id
+    LEFT JOIN nv.unit_template_targets tt ON tt.unit_id=@id AND tt.template_id=t.id
+    WHERE utt.unit_type_id=@ut AND utt.kind='default'
+    ORDER BY LOWER(LTRIM(RTRIM(t.name)))`, { id: req.params.id, ut: u.unit_type_id || '' });
+  // Novade order: templates with live/archived forms first is not applied here; it lists in unit-type order
+  res.json({ unit: u, targets: rows });
+}));
+r.put('/units/:id/edit', wrap(async (req, res) => {
+  const { final_inspection_date, targets = {} } = req.body || {};
+  const id = req.params.id;
+  await q('UPDATE nv.units SET final_inspection_date=@d WHERE id=@id', { id, d: final_inspection_date || null });
+  for (const [tid, d] of Object.entries(targets)) {
+    await q(`MERGE nv.unit_template_targets AS x USING (SELECT @id AS unit_id, @tid AS template_id) s
+             ON x.unit_id=s.unit_id AND x.template_id=s.template_id
+             WHEN MATCHED THEN UPDATE SET target_date=@d
+             WHEN NOT MATCHED THEN INSERT (unit_id, template_id, target_date) VALUES (@id, @tid, @d);`, { id, tid, d: d || null });
+  }
+  res.json({ ok: true });
 }));
 
 /* =================== PROJECT: Mismatch Time Alert =================== */
