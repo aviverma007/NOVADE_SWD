@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import { usePageChrome } from '../chrome.jsx';
 import NvTable, { d8t, exportCsv } from '../components/NvTable.jsx';
@@ -134,6 +134,15 @@ function Field({ f, value, editable, onChange, options, files, novadeUrl, onUplo
   return <div className={`field ${t === 'textarea' || t === 'photo' ? 'wide' : ''}`}>{label}{input}</div>;
 }
 
+const viewValue = (f, value, opts, files, novadeUrl) => {
+  const t = f.field_type || 'text';
+  if (FILE_TYPES.has(t)) return files.length ? <Photos files={files} editable={false} novadeUrl={novadeUrl} /> : '';
+  if (t === 'toggle') { const v = String(value ?? ''); const lab = TOGGLE.find((o) => o.value === v)?.label; return lab ? <span className={`fv-chip v${v}`}>{lab}</span> : ''; }
+  if (t === 'date' || t === 'datetime') return value ? showDate(value, t) : '';
+  if (t.startsWith('select')) { const o = opts || parseOptions(f.select_options); return String(value || '').split('|').filter(Boolean).map((v) => o.find((x) => x.value === v)?.label ?? v).join(', '); }
+  return value == null ? '' : String(value);
+};
+
 export default function FormDetail() {
   const { id } = useParams();
   const { data, error, loading, reload } = useApi(`/forms/${id}`, [id]);
@@ -148,6 +157,8 @@ export default function FormDetail() {
   const [busy, setBusy] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
   const [dyn, setDyn] = useState({});
+  const saveRef = useRef(null);
+  const [navOpen, setNavOpen] = useState(true);
   const role = session.user?.role;
 
   useEffect(() => { if (data) { setVals(data.values); setDyn(data.dynamic || {}); setDirty(false); } }, [data]);
@@ -175,20 +186,21 @@ export default function FormDetail() {
     try { await api(`/forms/${id}/meta`, { method: 'PUT', body: { users_in_charge: v } }); reload(); setMsg({ type: 'ok', text: 'Users in charge updated' }); }
     catch (e) { setMsg({ type: 'error', text: e.message }); }
   };
-  usePageChrome({
-    tabs: [{ key: 'form', label: 'Form' }, { key: 'files', label: 'Files' }, { key: 'drawing', label: 'Drawing' }, { key: 'history', label: 'History' }, { key: 'logs', label: 'Logs' }],
+  const editMode = sp.get('edit') === '1';
+  usePageChrome(editMode ? { onSave: async () => { await saveRef.current?.(); setSp({}); } } : {
+    order: ['back', 'edit', 'export', 'extra'],
+    back: true,
+    tabs: [{ key: 'form', label: 'Form' }, { key: 'files', label: `Files${data?.files?.length ? ` (${data.files.length})` : ''}` }, { key: 'drawing', label: 'Drawing' }, { key: 'history', label: 'History' }, { key: 'logs', label: 'Logs' }],
     tab, onTab: (t) => setSp(t === 'form' ? {} : { tab: t }),
+    onEdit: data?.permission?.allowed && form && !form.is_closed && !form.is_frozen ? () => setSp({ edit: '1' }) : null,
     onExport: [{ header: true, label: 'Export' }, { label: 'PDF', icon: '🖶', onClick: () => { setSp({}); setTimeout(() => window.print(), 300); } }, { label: 'Excel (CSV)', icon: '⇩', onClick: csvExport }],
-    extra: [
-      ...(data?.permission?.allowed && form && !form.is_closed ? [{ icon: '✎', title: 'Edit', onClick: () => { setSp({}); setTimeout(() => document.querySelector('.fields input, .fields textarea, .fields select')?.focus(), 200); } }] : []),
-      ...(can(role, 'contractor') ? [{ icon: '⧉', title: 'Duplicate', onClick: duplicate }] : []),
-    ],
+    extra: can(role, 'contractor') ? [{ icon: '⧉', title: 'Duplicate', onClick: duplicate }] : [],
     more: [
       ...(data?.permission?.allowed && form && form.status_no > 0 && !form.is_closed ? [{ label: 'Send to Draft state', icon: '↩', onClick: () => setMode('reject') }] : []),
       { label: 'Copy link', icon: '🔗', onClick: () => navigator.clipboard?.writeText(window.location.href) },
-      ...(can(role, 'engineer') ? [{ label: 'Assign users in charge', icon: '👤', onClick: assignUsers }, { label: 'Manage subcon viewers', icon: '👥', onClick: () => nav('/admin') }] : []),
+      ...(can(role, 'engineer') ? [{ label: 'Reassign', icon: '👤', onClick: assignUsers }] : []),
     ],
-  }, [tab, data, vals, role]);
+  }, [tab, data, vals, role, editMode]);
 
   if (loading) return <Loading />;
   if (error) return <ErrorBox error={error} />;
@@ -232,6 +244,8 @@ export default function FormDetail() {
     } catch (e) { setMsg({ type: 'error', text: e.message }); } finally { setBusy(false); }
   };
 
+  saveRef.current = save;
+
   const act = async () => {
     setBusy(true); setMsg({});
     try {
@@ -253,74 +267,75 @@ export default function FormDetail() {
   const answerable = data.fields.filter((f) => !['header', 'Header', 'label', 'button', 'formula'].includes(f.field_type) && !f.is_hidden);
   const answered = answerable.filter((f) => vals[f.name] != null && String(vals[f.name]).trim() !== '' || data.files.some((x) => x.field === f.name)).length;
   const fieldFiles = (name) => data.files.filter((x) => x.field === name);
+  // Novade Sections Summary: per section, mandatory fields editable in the current step
+  const sectionsSummary = [];
+  { let cur = null; const isEmpty = (f) => (FILE_TYPES.has(f.field_type) ? !fieldFiles(f.name).length : vals[f.name] == null || String(vals[f.name]).trim() === '');
+    data.fields.forEach((f) => {
+      if ((f.field_type || '').toLowerCase() === 'header') { cur = { id: f.id, label: f.label, m: 0, c: 0, o: 0 }; sectionsSummary.push(cur); return; }
+      if (!cur || f.is_hidden || !inStep(f, form.current_state_id) || NON_INPUT.has(f.field_type)) return;
+      if (f.is_mandatory) { cur.m++; if (!isEmpty(f)) cur.c++; } else cur.o++;
+    });
+    sectionsSummary.forEach((s) => {
+      if (!s.m) { s.status = s.o ? 'Optional' : ' '; s.color = '#8D8D8D'; }
+      else if (s.m === s.c) { s.status = `Completed ${s.c}/${s.m}`; s.color = '#7EC141'; }
+      else { s.status = `To Complete ${s.c}/${s.m}`; s.color = '#F47119'; }
+    }); }
 
   return (
     <>
       <div className="nv-cap">{form.project_name}</div>
-      <div className="nv-title" style={{ fontSize: 19 }}>{form.template_name} <span className="muted">{form.form_no}</span> <StatusPill row={form} /></div>
+      <div className="fv-title">{form.template_name} {form.form_no} <StatusPill row={form} /></div>
       {msg.text && <div className={`alert ${msg.type}`}>{msg.text}</div>}
 
-      {tab === 'form' && <>
+      {tab === 'form' && !editMode && <>
+        {(canAdvance || canReject) && <div className="fv-actions">
+          {canAdvance && <button className="nv-btn" onClick={() => setMode('advance')}>{form.next_action || (isDraft ? 'Submit' : 'Approve')}</button>}
+          {canReject && <button className="nv-btn gray" onClick={() => setMode('reject')}>Reject</button>}
+        </div>}
+        <table className="fv-table"><tbody>
+          <tr><td className="l">{data.zone3 || 'Plot'}</td><td><Link to={`/units/${form.unit_id}`}>Cluster {form.block} Floor {form.level} Plot {form.unit_name}</Link></td></tr>
+          <tr><td className="l">Created by</td><td>{form.owner_name}{form.owner_company ? ` (${form.owner_company})` : ''} on {d8t(form.created_at)}</td></tr>
+          {(() => { const out = []; let collapsed = false; let sk = null;
+            data.fields.forEach((f) => {
+              const tp = (f.field_type || '').toLowerCase();
+              if (tp === 'header') { sk = f.id; collapsed = !!closedSecs[sk];
+                out.push(<tr key={f.id} id={`sec-${f.id}`} className="fv-sec" onClick={() => setClosedSecs((c) => ({ ...c, [f.id]: !c[f.id] }))}><td colSpan={2}><span className="tri">{collapsed ? '▶' : '▼'}</span>{f.label}</td></tr>);
+                return; }
+              if (collapsed || tp === 'button' || (f.is_hidden && !vals[f.name])) return;
+              const hasFiles = FILE_TYPES.has(f.field_type) && fieldFiles(f.name).length > 0;
+              if (tp !== 'label' && !hasFiles && (vals[f.name] == null || String(vals[f.name]) === '')) return;
+              if (tp === 'label') { out.push(<tr key={f.id}><td colSpan={2} className="fv-lab">{f.label}</td></tr>); return; }
+              out.push(<tr key={f.id}><td className="l">{f.label}</td><td>{viewValue(f, vals[f.name], dyn[f.name], fieldFiles(f.name), data.novadeFileUrl)}</td></tr>);
+            });
+            return out; })()}
+        </tbody></table>
+        {navOpen && sectionsSummary.length > 0 && <div className="fv-nav">
+          <div className="fv-nav-top"><span><span className="expand-link" onClick={() => setClosedSecs(Object.fromEntries(sectionsSummary.map((s) => [s.id, true])))}>Collapse All Sections</span> | <span className="expand-link" onClick={() => setClosedSecs({})}>Expand All Sections</span></span>
+            <button onClick={() => setNavOpen(false)}>✕</button></div>
+          <div className="fv-nav-title">Sections Summary <span title="Shows the mandatory fields that are completed in the current step">ⓘ</span></div>
+          {sectionsSummary.map((s) => <div key={s.id} className="fv-nav-row" onClick={() => { setClosedSecs((c) => ({ ...c, [s.id]: false })); setTimeout(() => document.getElementById(`sec-${s.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50); }}>
+            <span>{s.label}</span><span style={{ color: s.color }}>{s.status}</span></div>)}
+        </div>}
+        {!navOpen && sectionsSummary.length > 0 && <button className="fv-nav-open" onClick={() => setNavOpen(true)}>☰</button>}
+      </>}
+
+      {tab === 'form' && editMode && <>
         <div className="small" style={{ margin: '6px 0' }}>
           <span className="expand-link" onClick={() => setClosedSecs(Object.fromEntries(sections.map((s) => [s.key, true])))}>Collapse All Sections</span> | <span className="expand-link" onClick={() => setClosedSecs({})}>Expand All Sections</span>
         </div>
-        <div className="grid-2 wide-left">
-          <div>
-            <div className="nv-card" style={{ marginBottom: 12 }}>
-              <div className="ar-label">Sections Summary ⓘ</div>
-              {sections.map((s) => <div key={s.key} className="small"><span className="expand-link" onClick={() => { setClosedSecs((c) => ({ ...c, [s.key]: false })); document.getElementById(`sec-${s.key}`)?.scrollIntoView({ behavior: 'smooth' }); }}>{s.title}</span></div>)}
-              <div className="small" style={{ marginTop: 8 }}><b>Completed {answered}/{answerable.length}</b></div>
-              {(canAdvance || canReject) && <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
-                {canAdvance && <button className="btn primary sm" onClick={() => setMode('advance')}>{isDraft ? 'Submit' : 'Approve'}</button>}
-                {canReject && <button className="btn danger sm" onClick={() => setMode('reject')}>Send back</button>}
-              </div>}
-              <div className="small muted" style={{ marginTop: 6 }}>Plot Cluster {form.block} Floor {form.level || '—'} Plot <Link to={`/units/${form.unit_id}`}>{form.unit_name}</Link></div>
-              <div className="small muted">Created by {form.owner_name}{form.owner_company && form.owner_company !== form.owner_name ? ` (${form.owner_company})` : ''} on {d8t(form.created_at)}</div>
-            </div>
-            <label className="small muted toggle-hidden"><input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} /> Show hidden fields</label>
-            {sections.map((s) => (
-              <section key={s.key} id={`sec-${s.key}`} className="card" style={{ marginBottom: 10 }}>
-                <h3 className="field-header" style={{ borderTop: 0, marginTop: 0, paddingTop: 0, cursor: 'pointer' }} onClick={() => setClosedSecs((c) => ({ ...c, [s.key]: !c[s.key] }))}>{closedSecs[s.key] ? '▶' : '▼'} {s.title}</h3>
-                {!closedSecs[s.key] && <div className="fields">
-                  {s.items.map((f) => (
-                    <Field key={f.id} f={f} value={vals[f.name]} editable={editable && inStep(f, form.current_state_id)}
-                      onChange={(v) => change(f.name, v)} options={dyn[f.name]}
-                      files={fieldFiles(f.name)} novadeUrl={data.novadeFileUrl}
-                      onUpload={upload} onRemove={removeFile} />
-                  ))}
-                </div>}
-              </section>
-            ))}
-            {(editable || canAdvance || canReject) && (
-              <div className="action-bar">
-                {editable && <button className="btn" disabled={!dirty || busy} onClick={save}>Save</button>}
-                {canReject && <button className="btn danger" onClick={() => setMode('reject')}>Send back</button>}
-                {canAdvance && <button className="btn primary" onClick={() => setMode('advance')}>{isDraft ? 'Submit' : 'Approve'}{nextState ? ` → ${nextState.name}` : ''}</button>}
-              </div>
-            )}
-          </div>
-          <div>
-            {!form.is_closed && form.status_no > 0 && (
-              <section className={`card ${allowed ? 'your-turn' : ''}`}>
-                <h2>{allowed ? 'Your turn to act' : 'Waiting for'}</h2>
-                <div className="muted small" style={{ marginBottom: 8 }}>{form.next_action}</div>
-                {data.approvers.length === 0 ? <div className="small">Any engineer</div> : (
-                  <div className="chips">{data.approvers.map((a) => <span key={a.kind + a.value} className="chip">{a.kind === 'initiator' ? 'Whoever raised the form' : a.label}{a.kind === 'group' ? <b>{a.members}</b> : null}</span>)}</div>
-                )}
-              </section>
-            )}
-            <section className="card">
-              <h2>Approval workflow</h2>
-              <ol className="steps">
-                {data.states.map((s) => (
-                  <li key={s.id} className={`${form.status_no >= s.status_no && form.status_no > 0 ? 'done' : ''} ${form.status_no === s.status_no ? 'cur' : ''}`}>
-                    <div className="step-name">{s.name}</div>{s.next_action && <div className="muted small">then: {s.next_action}</div>}
-                  </li>
-                ))}
-              </ol>
-            </section>
-          </div>
-        </div>
+        {sections.map((s) => (
+          <section key={s.key} id={`sec-${s.key}`} className="card" style={{ marginBottom: 10 }}>
+            <h3 className="field-header" style={{ borderTop: 0, marginTop: 0, paddingTop: 0, cursor: 'pointer' }} onClick={() => setClosedSecs((c) => ({ ...c, [s.key]: !c[s.key] }))}>{closedSecs[s.key] ? '▶' : '▼'} {s.title}</h3>
+            {!closedSecs[s.key] && <div className="fields">
+              {s.items.map((f) => (
+                <Field key={f.id} f={f} value={vals[f.name]} editable={editable && inStep(f, form.current_state_id)}
+                  onChange={(v) => change(f.name, v)} options={dyn[f.name]}
+                  files={fieldFiles(f.name)} novadeUrl={data.novadeFileUrl}
+                  onUpload={upload} onRemove={removeFile} />
+              ))}
+            </div>}
+          </section>
+        ))}
       </>}
 
       {tab === 'files' && <>

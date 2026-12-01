@@ -412,3 +412,26 @@ a.chip:hover { text-decoration: none; background: #eef1f6; }
 
 .nvb-select { display: inline-flex !important; flex-direction: row !important; align-items: center; gap: 10px; margin: 8px 14px; font-size: 13px; }
 .nvb-select select { padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; max-width: 520px; }
+
+/* ---------- Form view (Novade NovadeTrack.viewForm) ---------- */
+.fv-title { font-size: 24px; font-weight: 450; margin: 2px 0 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fv-actions { display: flex; gap: 10px; margin: 4px 0 10px 60px; }
+.nv-btn { border: 0; background: #1a73e8; color: #fff; padding: 9px 22px; border-radius: 18px; font: inherit; font-weight: 650; cursor: pointer; }
+.nv-btn.gray { background: #8D8D8D; }
+.fv-table { width: 100%; border-collapse: collapse; }
+.fv-table td { padding: 11px 8px; border-bottom: 1px solid var(--line); font-size: 13.5px; vertical-align: top; }
+.fv-table td.l { width: 34%; padding-left: 90px; font-weight: 650; }
+.fv-table tr.fv-sec td { background: #e7ebf1; border-radius: 8px; font-weight: 650; padding: 10px 14px 10px 54px; cursor: pointer; border-bottom: 0; }
+.fv-table tr.fv-sec .tri { display: inline-block; width: 28px; margin-left: -28px; font-size: 11px; }
+.fv-table td.fv-lab { padding-left: 90px; color: var(--ink-2); }
+.fv-chip { display: inline-block; padding: 6px 16px; border-radius: 4px; color: #fff; font-weight: 600; font-size: 12.5px; }
+.fv-chip.v1 { background: #7EC141; } .fv-chip.v0 { background: #E54D39; } .fv-chip.v2 { background: #8D8D8D; }
+.fv-nav { position: fixed; top: 205px; right: 12px; z-index: 20; background: #fff; border: 1px solid #C2C3C5; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,.2); padding: 10px; width: 510px; max-height: 50vh; overflow: auto; }
+.fv-nav-top { display: flex; justify-content: space-between; align-items: center; font-size: 13px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.fv-nav-top button { border: 0; background: transparent; font-size: 18px; cursor: pointer; }
+.fv-nav-title { font-weight: 700; font-size: 13px; margin: 8px 22px 4px; }
+.fv-nav-row { display: flex; justify-content: space-between; padding: 8px 22px; border-bottom: 1px solid #f0f2f5; font-size: 13px; cursor: pointer; }
+.fv-nav-row span:first-child { width: 60%; }
+.fv-nav-row:hover { background: #F1F1F1; border-radius: 10px; }
+.fv-nav-open { position: fixed; top: 205px; right: 12px; z-index: 20; border: 1px solid #C2C3C5; background: #fff; border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+@media print { .fv-nav, .fv-nav-open { display: none; } }
