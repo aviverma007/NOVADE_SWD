@@ -5,6 +5,8 @@ import { defectsDashboard } from '../nv/defectsDashboard.js';
 import { defectsByUnits } from '../nv/defectsByUnits.js';
 import { casesList, defectsList, assigneesList } from '../nv/lists.js';
 import { formsDashboard, formsByUnits } from '../nv/formsDashboard.js';
+import { projectFiles } from '../nv/files.js';
+import { homeForms } from '../nv/home.js';
 
 const r = Router();
 const wrap = (fn) => (req, res, next) => fn(req, res).catch(next);
@@ -28,6 +30,7 @@ const BUCKETS = `
 /* =================== HOME: Dashboard (By Cases … By Forms) =================== */
 r.get('/home/dashboard/:tab', wrap(async (req, res) => {
   const tab = req.params.tab;
+  if (tab === 'forms') return res.json(await homeForms());
   if (tab === 'cases' || tab === 'defects') {
     const t = tab === 'cases' ? 'nv.cases' : 'nv.defects';
     const cols = tab === 'cases'
@@ -326,15 +329,23 @@ r.put('/units/:id/edit', wrap(async (req, res) => {
 
 /* =================== PROJECT: Mismatch Time Alert =================== */
 r.get('/projects/:id/mismatch', wrap(async (req, res) => {
+  // Novade viewMismatchTimeErrors: unread alerts (status != 1), newest "Last Recorded Time" first
   const p = { id: req.params.id, ...page(req) };
+  const where = 'a.project_id=@id AND ISNULL(a.status,0) <> 1';
   const [rows, [{ total }]] = await q(`
-    SELECT a.id, CASE WHEN a.record_table LIKE '%units%' THEN 'Forms' ELSE a.record_table END AS objects,
-           ISNULL(v.form_no, 'Delete or Archived') AS name, v.template_name AS type, a.action, a.owner AS [user],
-           a.mismatch_at AS last_recorded, a.expected_at AS mismatched, v.id AS form_id
+    SELECT a.id, CASE WHEN a.record_table='novadetrack.inspections' THEN 'Inspection' WHEN a.record_table='novadetrack.requests' THEN 'Request For Inspection' ELSE 'Forms' END AS objects,
+           ISNULL(v.form_no, 'Deleted or Archived') AS name, LTRIM(RTRIM(ISNULL(v.template_name,''))) AS type, a.action, a.owner AS [user],
+           a.expected_at AS last_recorded, a.mismatch_at AS mismatched, v.id AS form_id
     FROM nv.mismatch_alerts a LEFT JOIN nv.v_forms v ON v.id = a.record_id
-    WHERE a.project_id=@id ORDER BY a.mismatch_at DESC OFFSET @off ROWS FETCH NEXT @size ROWS ONLY;
-    SELECT COUNT(*) AS total FROM nv.mismatch_alerts WHERE project_id=@id;`, p);
+    WHERE ${where} ORDER BY a.expected_at DESC OFFSET @off ROWS FETCH NEXT @size ROWS ONLY;
+    SELECT COUNT(*) AS total FROM nv.mismatch_alerts a WHERE ${where};`, p);
   res.json({ rows, total });
+}));
+r.post('/projects/:id/mismatch/read', wrap(async (req, res) => {
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
+  if (ids.length) await q(`UPDATE nv.mismatch_alerts SET status=1 WHERE project_id=@id AND id IN (SELECT value FROM OPENJSON(@ids))`, { id: req.params.id, ids: JSON.stringify(ids) });
+  else await q(`UPDATE nv.mismatch_alerts SET status=1 WHERE project_id=@id`, { id: req.params.id });
+  res.json({ ok: true });
 }));
 
 /* =================== DEFECTS: Cases / Defects lists, by units, assignees =================== */
@@ -567,7 +578,7 @@ r.get('/projects/:id/nv/defects-by-units/:tab', wrap(async (req, res) => {
   res.json(out);
 }));
 
-for (const [name, fn] of [['forms-dashboard', formsDashboard], ['forms-by-units', formsByUnits], ['cases', casesList], ['defects', defectsList], ['assignees', assigneesList]]) {
+for (const [name, fn] of [['forms-dashboard', formsDashboard], ['forms-by-units', formsByUnits], ['cases', casesList], ['defects', defectsList], ['assignees', assigneesList], ['files', projectFiles]]) {
   r.get(`/projects/:id/nv/${name}/:tab`, wrap(async (req, res) => {
     const out = await fn(req.params.id, req.params.tab, req.query);
     if (!out) return res.status(404).json({ error: 'Project not found' });

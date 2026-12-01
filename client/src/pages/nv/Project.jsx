@@ -200,10 +200,13 @@ export function Mismatch() {
   const { pid } = useParams();
   const nav = useNavigate();
   const [pg, setPg] = useState(1);
-  const [hidden, setHidden] = useState(false);
-  const { data } = useApi(`/projects/${pid}/mismatch?page=${pg}`, [pid, pg]);
-  const cols = [{ key: 'objects', label: 'Objects' }, { key: 'name', label: 'Name' }, { key: 'type', label: 'Type' }, { key: 'action', label: 'Action' }, { key: 'user', label: 'User' }, { key: 'last_recorded', label: 'Last Recorded Time', render: (r) => d8t(r.last_recorded) }, { key: 'mismatched', label: 'Mismatched Time', render: (r) => d8t(r.mismatched) }];
-  usePageChrome({ extra: [{ icon: '👁', title: 'Hide / show', onClick: () => setHidden((h) => !h) }], onExport: () => exportCsv('mismatch_time', cols, data?.rows || []) }, [data]);
+  const [sel, setSel] = useState([]);
+  const { data, error, reload } = useApi(`/projects/${pid}/mismatch?page=${pg}`, [pid, pg]);
+  const cols = [{ key: 'objects', label: 'Objects' }, { key: 'name', label: 'Name' }, { key: 'type', label: 'Type' }, { key: 'action', label: 'Action' }, { key: 'user', label: 'User' },
+    { key: 'last_recorded', label: 'Last Recorded Time', render: (r) => d8t(r.last_recorded), sortValue: (r) => r.last_recorded },
+    { key: 'mismatched', label: 'Mismatched Time', render: (r) => d8t(r.mismatched), sortValue: (r) => r.mismatched }];
+  const markRead = async () => { await api(`/projects/${pid}/mismatch/read`, { method: 'POST', body: { ids: sel } }); setSel([]); reload(); };
+  usePageChrome({ order: ['back', 'extra'], back: true, extra: [{ icon: '✔', title: sel.length ? `Mark as read (${sel.length})` : 'Mark as read (all)', onClick: markRead }] }, [data, sel]);
   return (
     <>
       <div className="nv-title">Mismatch Time Errors</div>
@@ -212,7 +215,8 @@ export function Mismatch() {
         <b>Last Recorded Time:</b> last correct date &amp; time that was recorded on the user's device before the action was performed.<br />
         <b>Mismatch Time:</b> the user's device date &amp; time when the action was performed. In the errors listed here, this date &amp; time is earlier than the last recorded date &amp; time recorded on the user's device, which is not possible unless manually changing the device time.
       </div>
-      {!hidden && <NvTable columns={cols} rows={data?.rows} total={data?.total} page={pg} onPage={setPg} onRow={(r) => r.form_id && nav(`/forms/${r.form_id}`)} />}
+      <NvTable columns={cols} rows={data?.rows} error={error} total={data?.total} page={pg} onPage={setPg} select selected={sel} onSelect={setSel}
+        defaultSort="last_recorded:desc" onRow={(r) => r.form_id && nav(`/forms/${r.form_id}`)} />
     </>
   );
 }
@@ -298,7 +302,7 @@ function NvListScreen({ endpoint, defaultTab, columns, rowLink, toolbar, title, 
       <div className="nv-cap">{data.cap}</div>
       <div className="nv-title">{title ? title(data) : data.title}</div>
       {data.showAllCompleted && <label className="nvb-checks"><input type="checkbox" checked={sp.get('allcompleted') === '1'} onChange={(e) => set({ allcompleted: e.target.checked ? '1' : '' })} />All Completed</label>}
-      {!data.total && !search ? <div className="nv-empty-line">{data.empty || 'No Data'}</div> : (
+      {!data.total && !search ? <div className="nv-empty-line">{data.empty ?? 'No Data'}</div> : (
         <NvTable columns={cols} rows={data.rows} total={data.total} page={pg} onPage={(n) => set({ page: n })}
           rowColor={(r) => (r.priority ? 'red' : r.color ? 'custom' : null)} select={select} selected={sel} onSelect={setSel}
           title={`${pid}_${endpoint}_${tab}`} onRow={(r) => { const l = rowLink && rowLink(r, data, pid); if (l) nav(l); }} />)}
@@ -443,15 +447,12 @@ export function FormTypes() {
 }
 
 export function Files() {
-  const { pid } = useParams();
-  const nav = useNavigate();
-  const [pg, setPg] = useState(1);
-  const [search, setSearch] = useState('');
-  const ds = useDebounced(search);
-  const { data } = useApi(`/projects/${pid}/files${qs({ page: pg, search: ds })}`, [pid, pg, ds]);
-  const cols = [{ key: 'name', label: 'Name' }, { key: 'form_no', label: 'Form' }, { key: 'unit_name', label: 'Plot' }, { key: 'owner', label: 'Owner' }, { key: 'created_at', label: 'Date', render: (r) => d8t(r.created_at) }, { key: 'size_bytes', label: 'Size', align: 'r', render: (r) => (r.size_bytes ? `${Math.round(r.size_bytes / 1024)} KB` : '') }, { key: 'is_local', label: 'Stored', render: (r) => (r.is_local ? 'Server' : 'Novade') }];
-  usePageChrome({ search: { value: search, onChange: (v) => { setSearch(v); setPg(1); }, placeholder: 'Search files' }, onExport: () => exportCsv('files', cols, data?.rows || []) }, [data, search]);
-  return <><Cap pid={pid} /><div className="nv-title">Files</div><NvTable columns={cols} rows={data?.rows} total={data?.total} page={pg} onPage={setPg} onRow={(r) => nav(`/forms/${r.form_id}?tab=files`)} /></>;
+  const size = (b) => (b == null ? '' : b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.round(b / 1024)} KB`);
+  const open = (r) => { if (r.is_local) api(`/files/${r.id}`, { raw: true }).then((x) => x.blob()).then((b) => window.open(URL.createObjectURL(b), '_blank')); };
+  return <NvListScreen endpoint="files" defaultTab="files" toolbar={{ filter: false }}
+    rowLink={(r) => { open(r); return null; }}
+    columns={(d) => [{ key: 'name', label: 'Name' },
+      ...(d.tab === 'drawings' ? [{ key: 'units', label: d.zones?.zone3Plural || 'Plots', render: (r) => (r.units || []).map((u, i) => <div key={i}>{u}</div>), csv: (r) => (r.units || []).join(', ') }] : []),
+      { key: 'description', label: 'Description' }, { key: 'date', label: 'Date', render: (r) => d8(r.date), sortValue: (r) => r.date },
+      { key: 'owner', label: 'Owner' }, { key: 'size', label: 'Size', render: (r) => size(r.size), sortValue: (r) => r.size }]} />;
 }
-
-export { api };

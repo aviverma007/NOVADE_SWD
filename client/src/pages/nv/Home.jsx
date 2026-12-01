@@ -58,7 +58,11 @@ export function HomeDashboard() {
     cases: [{ key: 'project', label: 'Project' }, { key: 'units', label: 'Unit', align: 'r' }, { key: 'new_', label: 'New', align: 'r' }, { key: 'pending', label: 'Pending', align: 'r' }, { key: 'wip', label: 'WIP', align: 'r' }, { key: 'completed', label: 'Completed', align: 'r' }, { key: 'closed', label: 'Closed', align: 'r' }, { key: 'total', label: 'Total', align: 'r' }],
     defects: [{ key: 'project', label: 'Project' }, { key: 'units', label: 'Unit', align: 'r' }, { key: 'new_', label: 'New', align: 'r' }, { key: 'pending', label: 'Pending', align: 'r' }, { key: 'wip', label: 'WIP', align: 'r' }, { key: 'rectified', label: 'Rectified', align: 'r' }, { key: 'completed', label: 'Completed', align: 'r' }, { key: 'closed', label: 'Closed', align: 'r' }, { key: 'total', label: 'Total', align: 'r' }],
     assignee: [{ key: 'assignee', label: 'Assignee' }, { key: 'wip', label: 'WIP Defects', align: 'r' }, { key: 'rectified', label: 'Rectified Defects', align: 'r' }, { key: 'completed', label: 'Completed Defects', align: 'r' }, { key: 'total', label: 'Total', align: 'r' }, { key: 'response_days', label: 'Response Time', align: 'r', render: (r) => (r.response_days != null ? `${r.response_days} d` : '') }],
-    forms: [{ key: 'project', label: 'Project' }, { key: 'units', label: 'Units', align: 'r' }, { key: 'units_no_form', label: 'Units With No Form', align: 'r' }, { key: 'units_in_progress', label: 'Units In Progress', align: 'r' }, { key: 'units_all_closed', label: 'Units With All Forms Closed', align: 'r' }, { key: 'units_rejected', label: 'Units With Rejected Forms', align: 'r' }, { key: 'draft', label: 'Total Draft', align: 'r' }, { key: 'in_progress', label: 'Total In Progress', align: 'r' }, { key: 'closed', label: 'Total Closed', align: 'r' }, { key: 'rejected', label: 'Total Rejected', align: 'r' }, { key: 'total', label: 'Total Forms', align: 'r' }],
+    forms: [{ key: 'project', label: 'Project' }, { key: 'units', label: 'Units', align: 'r' }, { key: 'units_no_form', label: 'Units With No Form', align: 'r' },
+      { key: 'units_in_progress', label: <span style={{ color: '#EAA60F' }}>Units In Progress</span>, align: 'r' }, { key: 'units_all_closed', label: <span style={{ color: '#7EC141' }}>Units With All Forms Closed</span>, align: 'r' },
+      { key: 'units_rejected', label: <span style={{ color: '#647E9B' }}>Units With Rejected Forms</span>, align: 'r' }, { key: 'draft', label: <span style={{ color: '#F47119' }}>Total Draft</span>, align: 'r' },
+      { key: 'in_progress', label: <span style={{ color: '#EAA60F' }}>Total In Progress</span>, align: 'r' }, { key: 'closed', label: <span style={{ color: '#7EC141' }}>Total Closed</span>, align: 'r' },
+      { key: 'rejected', label: <span style={{ color: '#647E9B' }}>Total Rejected</span>, align: 'r' }, { key: 'total', label: 'Total Forms', align: 'r' }],
   };
   const titles = { cases: 'Cases', defects: 'Defects', assignee: 'Assignees', user: 'Defects By Users', type: 'Defects by Type', date: 'Activity', forms: 'All Forms' };
   usePageChrome({ back: false, tabs: DASH_TABS, tab, onTab: (t) => { setTab(t); setPg(1); },
@@ -69,7 +73,13 @@ export function HomeDashboard() {
       <div className="nv-title">{titles[tab]}</div>
       {cols[tab] && <NvTable columns={cols[tab]} rows={tab === 'assignee' ? rows?.slice((pg - 1) * 100, pg * 100) : rows} total={rows?.length} page={pg} onPage={setPg}
         rowKey={tab === 'assignee' ? 'assignee' : 'project_id'} onRow={tab === 'assignee' ? null : (r) => nav(`/p/${r.project_id}`)}
-        footer={tab === 'cases' || tab === 'defects' ? [`Total nb of ${tab}`, '', '', '', '', '', '', tab === 'defects' ? '' : (rows || []).reduce((s, x) => s + x.total, 0), ...(tab === 'defects' ? [(rows || []).reduce((s, x) => s + x.total, 0)] : [])] : null} />}
+        footer={tab === 'forms' ? ['', '', '', '', '', '', '', '', '', 'Total', data?.total ?? ''] : tab === 'cases' || tab === 'defects' ? [`Total nb of ${tab}`, '', '', '', '', '', '', tab === 'defects' ? '' : (rows || []).reduce((s, x) => s + x.total, 0), ...(tab === 'defects' ? [(rows || []).reduce((s, x) => s + x.total, 0)] : [])] : null} />}
+      {tab === 'forms' && data?.mandatory?.length > 0 && <>
+        <div className="nv-title" style={{ marginTop: 22 }}>Mandatory Forms</div>
+        <NvTable rows={data.mandatory} rowKey="project_id" onRow={(r) => nav(`/p/${r.project_id}`)} columns={[{ key: 'project', label: 'Project' },
+          { key: 'units_requiring', label: 'Units Requiring Forms', align: 'r' }, { key: 'no_form', label: 'No Form', align: 'r' },
+          { key: 'wip', label: <span style={{ color: '#EAA60F' }}>WIP</span>, align: 'r' }, { key: 'behind', label: <span style={{ color: '#E54D39' }}>Behind Schedule</span>, align: 'r' },
+          { key: 'closed_on_time', label: <span style={{ color: '#7EC141' }}>Closed On Time</span>, align: 'r' }, { key: 'closed_late', label: <span style={{ color: '#2768AF' }}>Closed Late</span>, align: 'r' }]} /></>}
       {(tab === 'cases' || tab === 'defects') && <><h3>Aging Of WIP Items</h3>
         {data?.aging?.length ? <NvTable rows={data.aging} rowKey="months" columns={[{ key: 'months', label: 'Months in WIP' }, { key: 'n', label: 'Items', align: 'r' }]} /> : <div className="nv-empty">No WIP items</div>}</>}
       {tab === 'user' && <div className="nv-cards">
