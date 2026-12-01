@@ -170,9 +170,10 @@ r.get('/forms/:id', wrap(async (req, res) => {
     SELECT id, status_no, name, next_action, requires_signature, due_days
     FROM nv.workflow_states WHERE template_id=@tpl ORDER BY status_no;
     SELECT field_name, value FROM nv.form_values WHERE form_id=@id;
-    SELECT id, seq, status_no, state_name, staff, acted_at, action, note,
-           CASE WHEN signature_png IS NULL AND signature_path IS NULL THEN 0 ELSE 1 END AS has_signature
-    FROM nv.form_history WHERE form_id=@id ORDER BY seq;
+    SELECT h.id, h.seq, h.status_no, h.state_name, h.staff, h.acted_at, h.action, h.note,
+           CASE WHEN h.signature_png IS NULL AND h.signature_path IS NULL THEN 0 ELSE 1 END AS has_signature,
+           (SELECT TOP 1 c.name FROM nv.people pe JOIN nv.companies c ON c.id=pe.company_id WHERE pe.name=h.staff OR pe.username=h.staff) AS staff_company
+    FROM nv.form_history h WHERE h.form_id=@id ORDER BY h.seq;
     SELECT id, name, mime, size_bytes, created_at,
            CASE WHEN CHARINDEX(':', linked_id) > 0 THEN SUBSTRING(linked_id, CHARINDEX(':', linked_id) + 1, 20) END AS field,
            CASE WHEN local_path IS NULL THEN 0 ELSE 1 END AS is_local
@@ -182,7 +183,24 @@ r.get('/forms/:id', wrap(async (req, res) => {
   const approvers = await currentApprovers(form);
   const vals = Object.fromEntries(values.map((v) => [v.field_name, v.value]));
   const dyn = await resolveDynamic(form, fields, vals);
-  res.json({ form, permission, approvers, fields, states, values: vals, history, files, dynamic: dyn.options, dynamicDepends: dyn.depends,
+  // Novade History "Next Steps": each remaining action with the people who can do it
+  const nextSteps = [];
+  if (!form.is_closed) {
+    const cur = Math.max(form.status_no, 0);
+    const steps = await q(`SELECT ws.id, ws.status_no, ws.next_action FROM nv.workflow_states ws
+      WHERE ws.template_id=@tpl AND ws.status_no >= @cur AND ISNULL(ws.next_action,'') <> '' ORDER BY ws.status_no`, { tpl: form.template_id, cur });
+    for (const s of steps) {
+      const ppl = await q(`
+        SELECT DISTINCT COALESCE(pe.name, a.value) AS name, a.kind, pe.id AS pid, ISNULL(pe.user_id,'') AS uid FROM nv.step_approvers a
+        LEFT JOIN nv.group_members gm ON a.kind='group' AND gm.group_id=a.value
+        LEFT JOIN nv.people pe ON pe.id = CASE WHEN a.kind='group' THEN gm.person_id WHEN a.kind='person' THEN a.value END
+        WHERE a.state_id=@sid AND a.project_id=@proj`, { sid: s.id, proj: form.project_id || '' });
+      const names = ppl.filter((x) => x.kind === 'initiator' || !x.pid || x.uid !== '')  // group members with a login (Novade: people.userid != '')
+        .map((x) => (x.kind === 'initiator' ? form.owner_company || form.owner_name : x.name)).filter(Boolean);
+      nextSteps.push({ action: s.next_action, people: [...new Set(names)].join(', ') || (s.status_no === 0 || cur === s.status_no && form.status_no <= 0 ? form.owner_company || form.owner_name : '') });
+    }
+  }
+  res.json({ form, permission, approvers, fields, states, values: vals, history, files, dynamic: dyn.options, dynamicDepends: dyn.depends, nextSteps,
              novadeFileUrl: process.env.NOVADE_FILE_URL || 'https://s1.novade.net/v2/downloadfile?id=' });
 }));
 

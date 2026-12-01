@@ -435,3 +435,5 @@ a.chip:hover { text-decoration: none; background: #eef1f6; }
 .fv-nav-row:hover { background: #F1F1F1; border-radius: 10px; }
 .fv-nav-open { position: fixed; top: 205px; right: 12px; z-index: 20; border: 1px solid #C2C3C5; background: #fff; border-radius: 8px; padding: 6px 10px; cursor: pointer; }
 @media print { .fv-nav, .fv-nav-open { display: none; } }
+
+.fv-table .lnk { color: #2c6bd6; }

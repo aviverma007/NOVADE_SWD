@@ -348,18 +348,22 @@ export default function FormDetail() {
       {tab === 'drawing' && <div className="nv-card"><b>{form.unit_name}</b><div className="muted small">The unit drawing is shown on the unit's Drawing tab.</div>
         <Link className="btn sm" style={{ marginTop: 8, display: 'inline-block' }} to={`/units/${form.unit_id}?tab=drawing`}>Open drawing</Link></div>}
 
-      {tab === 'history' && <div className="nv-card">
-        <div className="small" style={{ marginBottom: 8 }}>Created by {form.owner_name} ({form.owner_company || form.owner_name}) on {d8t(form.created_at)}</div>
-        <ul className="history">
-          {data.history.map((h) => (
-            <li key={h.id} className={h.action === 'reject' ? 'rej' : ''}>
-              <div className="small"><b>{h.state_name}</b> by {h.staff} on {d8t(h.acted_at)}</div>
-              {h.note && <div className="note">{h.note}</div>}
-              {h.has_signature ? <><div className="muted small">Signature</div><SignatureImg formId={id} hid={h.id} /></> : null}
-            </li>
-          ))}
-        </ul>
-      </div>}
+      {tab === 'history' && <table className="fv-table"><tbody>
+        <tr><td className="l">Created by</td><td><span className="lnk">{form.owner_name}</span>{form.owner_company ? ` (${form.owner_company})` : ''} on {d8t(form.created_at)}</td></tr>
+        {data.history.map((h) => {
+          const rejected = h.action === 'reject';
+          const sentBack = /^sent to /i.test(h.state_name || '');
+          return [
+            <tr key={`${h.id}a`}><td className="l">{rejected ? 'Rejected by' : `${h.state_name} by`}</td><td><span className="lnk">{h.staff}</span>{h.staff_company ? ` (${h.staff_company})` : ''} on {d8t(h.acted_at)}</td></tr>,
+            h.has_signature ? <tr key={`${h.id}s`}><td className="l">Signature</td><td><SignatureImg formId={id} hid={h.id} /></td></tr> : null,
+            h.note ? <tr key={`${h.id}n`}><td className="l">{rejected || sentBack ? 'Reason' : 'Note'}</td><td>{h.note}</td></tr> : null,
+          ];
+        })}
+        {data.nextSteps?.length > 0 && <>
+          <tr className="fv-sec"><td colSpan={2}>Next Steps</td></tr>
+          {data.nextSteps.map((s, i) => <tr key={`ns${i}`}><td className="l">{s.action}</td><td>{s.people}</td></tr>)}
+        </>}
+      </tbody></table>}
 
       {tab === 'logs' && <NvTable onPage={() => {}} rows={logs.data} total={logs.data?.length} rowKey="id"
         columns={[{ key: 'created_at', label: 'Date', render: (r) => d8t(r.created_at) }, { key: 'username', label: 'Username' }, { key: 'field', label: 'Field' }, { key: 'old_value', label: 'Old Value' }, { key: 'new_value', label: 'New Value' }]} />}
