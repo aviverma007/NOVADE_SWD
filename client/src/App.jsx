@@ -14,6 +14,8 @@ import TemplateDetail from './pages/TemplateDetail.jsx';
 import Alerts from './pages/Alerts.jsx';
 import Directory from './pages/Directory.jsx';
 import Admin from './pages/Admin.jsx';
+import ChangePassword from './pages/ChangePassword.jsx';
+import MyActions from './pages/MyActions.jsx';
 
 function Private({ children }) {
   return session.token ? children : <Navigate to="/login" replace />;
@@ -23,8 +25,10 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/change-password" element={<Private><ChangePassword /></Private>} />
       <Route element={<Private><Layout /></Private>}>
         <Route index element={<Projects />} />
+        <Route path="my-actions" element={<MyActions />} />
         <Route path="p/:pid" element={<ProjectOverview />} />
         <Route path="p/:pid/units" element={<Units />} />
         <Route path="p/:pid/forms" element={<Forms />} />

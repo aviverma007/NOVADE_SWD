@@ -13,7 +13,9 @@ export default function Layout() {
   const m = loc.pathname.match(/^\/p\/([^/]+)/);
   const [pid, setPid] = useState(m ? m[1] : getLast());
 
+  const [pending, setPending] = useState(null);
   useEffect(() => { api('/projects').then(setProjects).catch(() => {}); }, []);
+  useEffect(() => { api('/my-actions').then((r) => setPending(r.filter((x) => x.kind === 'approve').length)).catch(() => {}); }, [loc.pathname]);
   useEffect(() => {
     if (m && m[1] !== pid) setPid(m[1]);
     if (m) { try { localStorage.setItem(LAST, m[1]); } catch { /* ignore */ } }
@@ -56,6 +58,9 @@ export default function Layout() {
 
         <div className="side-label">General</div>
         <nav className="nav">
+          <NavLink to="/my-actions" className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
+            <span className="nav-ico">✓</span>My actions{pending ? <span className="badge">{pending}</span> : null}
+          </NavLink>
           {link('/', 'All projects', '⌂')}
           {link('/directory', 'Companies & people', '☺')}
           {can(user.role, 'admin') && link('/admin', 'Admin', '⚙')}
@@ -69,7 +74,10 @@ export default function Layout() {
               <div className="me-role">{user.role}</div>
             </div>
           </div>
-          <button className="btn ghost sm" onClick={() => { session.clear(); nav('/login'); }}>Sign out</button>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button className="btn ghost sm" onClick={() => nav('/change-password')}>Password</button>
+            <button className="btn ghost sm" onClick={() => { session.clear(); nav('/login'); }}>Sign out</button>
+          </div>
         </div>
       </aside>
       <main className="main">

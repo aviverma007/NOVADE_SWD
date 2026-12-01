@@ -24,6 +24,10 @@ export async function api(path, { method = 'GET', body, raw = false } = {}) {
   }
   if (raw) return res;
   const data = await res.json().catch(() => ({}));
+  if (res.status === 403 && data.mustChangePassword && window.location.pathname !== '/change-password') {
+    window.location.href = '/change-password';
+    throw new Error(data.error);
+  }
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
 }

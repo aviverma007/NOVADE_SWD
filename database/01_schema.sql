@@ -406,9 +406,26 @@ CREATE TABLE nv.users (                     -- Novade login accounts (no passwor
     group_id        NVARCHAR(40)  NULL
 );
 
-CREATE TABLE nv.flex_groups (
+CREATE TABLE nv.flex_groups (             -- Novade approval groups, e.g. "Gems - 1. SWD Site engineer Approval"
     id              NVARCHAR(40)  NOT NULL PRIMARY KEY,
     name            NVARCHAR(200) NULL
+);
+
+CREATE TABLE nv.group_members (
+    group_id        NVARCHAR(40)  NOT NULL,
+    person_id       NVARCHAR(40)  NOT NULL,
+    CONSTRAINT PK_group_members PRIMARY KEY (group_id, person_id)
+);
+CREATE INDEX IX_group_members_person ON nv.group_members(person_id);
+
+/* who may act on a form while it sits in a workflow state, per project (Novade "staff")
+   kind = 'group' (value = flex_groups.id) | 'person' (value = person name) | 'initiator' (whoever raised it) */
+CREATE TABLE nv.step_approvers (
+    state_id        NVARCHAR(40)  NOT NULL,
+    project_id      NVARCHAR(40)  NOT NULL,
+    kind            NVARCHAR(10)  NOT NULL,
+    value           NVARCHAR(200) NOT NULL,
+    CONSTRAINT PK_step_approvers PRIMARY KEY (state_id, project_id, kind, value)
 );
 
 CREATE TABLE nv.transfers (                 -- project / company assignment changes of people
@@ -491,8 +508,10 @@ CREATE TABLE nv.app_users (
     name            NVARCHAR(200) NOT NULL,
     password_hash   NVARCHAR(200) NOT NULL,   -- bcrypt
     role            NVARCHAR(20)  NOT NULL DEFAULT 'viewer',  -- admin | engineer | contractor | viewer
-    person_id       NVARCHAR(40)  NULL,
-    company_id      NVARCHAR(40)  NULL,
+    person_id       NVARCHAR(40)  NULL,       -- -> nv.people (approval group membership)
+    company_id      NVARCHAR(40)  NULL,       -- contractor company
+    novade_user_id  NVARCHAR(40)  NULL,       -- -> nv.users
+    must_change_password BIT      NOT NULL DEFAULT 0,
     is_active       BIT           NOT NULL DEFAULT 1,
     last_login_at   DATETIME2     NULL,
     created_at      DATETIME2     NOT NULL DEFAULT SYSUTCDATETIME()

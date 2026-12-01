@@ -60,6 +60,70 @@ function evalDefault(expr, ctx) {
 
 const UPLOAD_DIR = path.resolve(process.env.UPLOAD_DIR || './uploads');
 
+/* ---------- who may act (Novade rules) ----------
+   While a form sits in a workflow state, Novade allows only that state's "staff" for the form's project:
+   members of the listed approval groups, the named people, or the initiator (whoever raised the form).
+   Drafts can be worked on by the initiator. Admins can always act. If Novade defined nobody for this
+   project/state, we fall back to roles (engineers approve, contractors submit). */
+const ACTOR_SQL = `
+  EXISTS (SELECT 1 FROM nv.step_approvers a WHERE a.state_id = ws.id AND a.project_id = f.project_id AND (
+       (a.kind = 'group' AND EXISTS (SELECT 1 FROM nv.group_members gm WHERE gm.group_id = a.value AND gm.person_id = @pid))
+    OR (a.kind = 'person' AND (a.value = @pname OR a.value = @uname))
+    OR (a.kind = 'initiator' AND ${'' /* raised by me or my company */}(f.owner_company_id = @cid OR '|' + f.owner_raw + '|' LIKE '%|' + @pname + '|%' OR f.owner_name = @uname))))`;
+const INITIATOR_SQL = `(f.owner_company_id = @cid OR f.owner_name = @uname OR '|' + ISNULL(f.owner_raw,'') + '|' LIKE '%|' + @pname + '|%')`;
+
+async function actorParams(user) {
+  const [p] = user.person_id ? await q('SELECT name, username FROM nv.people WHERE id=@id', { id: user.person_id }) : [];
+  return { pid: user.person_id || '#', pname: p?.name || user.name || '#', uname: user.name || '#', cid: user.company_id || '#' };
+}
+
+/** returns { allowed, reason } for acting on the form in its current state */
+async function canAct(form, user) {
+  if (user.role === 'admin') return { allowed: true, reason: 'admin' };
+  if (form.is_closed) return { allowed: false, reason: 'closed' };
+  const p = await actorParams(user);
+  if (form.status_no <= 0) {
+    const [own] = await q(`SELECT 1 AS ok FROM nv.forms f WHERE f.id=@id AND ${INITIATOR_SQL}`, { id: form.id, ...p });
+    if (own || user.role === 'engineer') return { allowed: true, reason: own ? 'initiator' : 'role' };
+    return { allowed: false, reason: 'Only the contractor who raised this form can submit it' };
+  }
+  const [defined] = await q(`SELECT COUNT(*) AS n FROM nv.workflow_states ws JOIN nv.step_approvers a ON a.state_id=ws.id
+                             WHERE ws.template_id=@tpl AND ws.status_no=@s AND a.project_id=@proj`,
+    { tpl: form.template_id, s: form.status_no, proj: form.project_id || '' });
+  if (!defined.n) return user.role === 'engineer' ? { allowed: true, reason: 'role' } : { allowed: false, reason: 'Only engineers can act on this step' };
+  const [ok] = await q(`SELECT 1 AS ok FROM nv.forms f JOIN nv.workflow_states ws ON ws.template_id=f.template_id AND ws.status_no=f.status_no
+                        WHERE f.id=@id AND ${ACTOR_SQL}`, { id: form.id, ...p });
+  return ok ? { allowed: true, reason: 'approver' } : { allowed: false, reason: `Waiting for: ${form.next_action || 'the assigned approvers'}` };
+}
+
+/* who is expected to act now (for display) */
+async function currentApprovers(form) {
+  if (form.status_no <= 0 || form.is_closed) return [];
+  return q(`SELECT a.kind, a.value, COALESCE(g.name, a.value) AS label,
+                   (SELECT COUNT(*) FROM nv.group_members gm WHERE gm.group_id=a.value) AS members
+            FROM nv.workflow_states ws JOIN nv.step_approvers a ON a.state_id=ws.id AND a.project_id=@proj
+            LEFT JOIN nv.flex_groups g ON a.kind='group' AND g.id=a.value
+            WHERE ws.template_id=@tpl AND ws.status_no=@s`,
+  { tpl: form.template_id, s: form.status_no, proj: form.project_id || '' });
+}
+
+/* ---------- my actions: forms waiting for me ---------- */
+r.get('/my-actions', wrap(async (req, res) => {
+  const p = await actorParams(req.user);
+  const { project = '' } = req.query;
+  const rows = await q(`
+    SELECT TOP 1000 v.id, v.form_no, v.project_id, v.project_name, v.template_name, v.template_group, v.unit_id, v.unit_name,
+           v.block, v.level, v.status_no, v.status_name, v.next_action, v.is_closed, v.owner_company, v.owner_name,
+           v.created_at, v.updated_at, CASE WHEN v.status_no <= 0 THEN 'draft' ELSE 'approve' END AS kind
+    FROM nv.v_forms v JOIN nv.forms f ON f.id = v.id
+    LEFT JOIN nv.workflow_states ws ON ws.template_id = f.template_id AND ws.status_no = f.status_no
+    WHERE v.is_closed = 0 AND (@project = '' OR v.project_id = @project)
+      AND ( (f.status_no > 0 AND ${ACTOR_SQL})
+         OR (f.status_no <= 0 AND f.source = 'app' AND ${INITIATOR_SQL}) )
+    ORDER BY v.updated_at DESC`, { ...p, project });
+  res.json(rows);
+}));
+
 /* ---------- list ---------- */
 r.get('/forms', wrap(async (req, res) => {
   const { project = '', template = '', group = '', state = '', search = '', company = '',
@@ -86,7 +150,7 @@ r.get('/forms', wrap(async (req, res) => {
 
 /* ---------- detail ---------- */
 async function loadForm(id) {
-  const [form] = await q('SELECT v.*, f.values_json, f.is_frozen, f.counter, f.geo, f.address, f.priority FROM nv.forms f JOIN nv.v_forms v ON v.id=f.id WHERE f.id=@id', { id });
+  const [form] = await q('SELECT v.*, f.values_json, f.is_frozen, f.counter, f.geo, f.address, f.priority, f.owner_company_id, f.owner_raw FROM nv.forms f JOIN nv.v_forms v ON v.id=f.id WHERE f.id=@id', { id });
   if (!form) throw httpErr(404, 'Form not found');
   return form;
 }
@@ -109,9 +173,11 @@ r.get('/forms/:id', wrap(async (req, res) => {
            CASE WHEN local_path IS NULL THEN 0 ELSE 1 END AS is_local
     FROM nv.files WHERE linked_id=@id OR linked_id LIKE @id + ':%' ORDER BY created_at;`, { id, tpl: form.template_id });
   form.current_state_id = await currentStateId(form);
+  const permission = await canAct(form, req.user);
+  const approvers = await currentApprovers(form);
   const vals = Object.fromEntries(values.map((v) => [v.field_name, v.value]));
   const dyn = await resolveDynamic(form, fields, vals);
-  res.json({ form, fields, states, values: vals, history, files, dynamic: dyn.options, dynamicDepends: dyn.depends,
+  res.json({ form, permission, approvers, fields, states, values: vals, history, files, dynamic: dyn.options, dynamicDepends: dyn.depends,
              novadeFileUrl: process.env.NOVADE_FILE_URL || 'https://s1.novade.net/v2/downloadfile?id=' });
 }));
 
@@ -127,6 +193,8 @@ r.post('/forms/:id/options', wrap(async (req, res) => {
 r.post('/forms/:id/files', requireRole('contractor'), wrap(async (req, res) => {
   const form = await loadForm(req.params.id);
   if (form.is_closed) throw httpErr(409, 'Form is closed');
+  const perm = await canAct(form, req.user);
+  if (!perm.allowed) throw httpErr(403, perm.reason);
   const { field, name = 'photo.jpg', mime = 'image/jpeg', data } = req.body || {};
   if (!field || !data) throw httpErr(400, 'field and data are required');
   const buf = Buffer.from(String(data).replace(/^data:[^;]+;base64,/, ''), 'base64');
@@ -207,6 +275,8 @@ r.post('/forms', requireRole('contractor'), wrap(async (req, res) => {
 r.put('/forms/:id/values', requireRole('contractor'), wrap(async (req, res) => {
   const form = await loadForm(req.params.id);
   if (form.is_frozen || form.is_closed) throw httpErr(409, 'Form is closed and cannot be edited');
+  const perm = await canAct(form, req.user);
+  if (!perm.allowed) throw httpErr(403, perm.reason);
   const incoming = req.body?.values || {};
   const fields = await q(`SELECT f.name FROM nv.template_fields f WHERE f.template_id=@tpl AND ${IN_STEP}`,
     { tpl: form.template_id, stateId: await currentStateId(form) });
@@ -259,8 +329,8 @@ async function addHistory(form, req, statusNo, stateName, action) {
 r.post('/forms/:id/advance', requireRole('contractor'), wrap(async (req, res) => {
   const form = await loadForm(req.params.id);
   if (form.is_closed) throw httpErr(409, 'Form is already closed');
-  if (form.status_no > 0 && !['engineer', 'admin'].includes(req.user.role))
-    throw httpErr(403, 'Only engineers can approve');
+  const perm = await canAct(form, req.user);
+  if (!perm.allowed) throw httpErr(403, perm.reason);
   const missing = await missingMandatory(form);
   if (missing.length) throw httpErr(400, `Fill mandatory fields: ${missing.map((m) => m.label).join(', ')}`);
   const next = await nextState(form);
@@ -273,9 +343,11 @@ r.post('/forms/:id/advance', requireRole('contractor'), wrap(async (req, res) =>
 }));
 
 // reject: send back to draft so the contractor can correct and resubmit
-r.post('/forms/:id/reject', requireRole('engineer'), wrap(async (req, res) => {
+r.post('/forms/:id/reject', requireRole('contractor'), wrap(async (req, res) => {
   const form = await loadForm(req.params.id);
   if (form.status_no <= 0) throw httpErr(409, 'Form is not under review');
+  const perm = await canAct(form, req.user);
+  if (!perm.allowed) throw httpErr(403, perm.reason);
   if (!req.body?.note) throw httpErr(400, 'A rejection comment is required');
   await q('UPDATE nv.forms SET status_no=0, updated_at=SYSUTCDATETIME() WHERE id=@id', { id: form.id });
   await addHistory(form, req, 0, `Sent back from "${form.status_name}"`, 'reject');

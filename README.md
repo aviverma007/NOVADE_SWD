@@ -20,12 +20,16 @@ for site inspections, checklists (WIR / MIR / QNCR / NCR) and multi-step approva
 | Projects | KPI cards, forms raised vs closed per month, top contractors, checklist tracker per template group, blocks |
 | Units | Block tabs, level filter, search, forms / pending / closed / archived defects per unit |
 | Forms | Filter by status, checklist, contractor, date; full form view rendered from the template (toggle, select, multi-select, date, text, photo…) |
-| Workflow | Raise a form on a unit → fill → **Submit** with signature → engineers **Approve** step by step or **Send back** with a comment. Follows each template's Novade states and conditional rules; each field is only editable in the step it belongs to; mandatory checks per step |
+| Workflow | Raise a form on a unit → fill → **Submit** with signature → approvers **Approve** step by step or **Send back** with a comment. Follows each template's Novade states and next-step rules; each field is only editable in the step it belongs to; mandatory checks per step |
+| Who approves | Exactly as in Novade: each step can only be acted on by that step's approval groups for the project (e.g. *Gems - 1. SWD Site engineer Approval*), named people, or the initiator. Group memberships come from Novade |
+| My actions | Every user sees the forms waiting for their approval groups, plus their drafts |
+| Users | Every Novade person with an email (~620) gets a login with one shared first password and must set their own at first sign-in |
 | Photos | Upload photos per field (stored on the app server). Photos imported from Novade open from Novade (`downloadfile?id=`) while signed in there |
 | Defects | Archived defect statistics (by month, trade, contractor), defect library, contractor ↔ defect mapping |
 | Other | Templates (fields + workflow), time-mismatch alerts, companies & people directory, admin (users/roles, audit log, import status) |
 
-Roles: **viewer** (read) · **contractor** (raise & submit) · **engineer** (approve / send back) · **admin** (users).
+Roles: **viewer** (read) · **contractor** (raise & submit) · **engineer** (Smart World / consultant staff) · **admin** (users).
+Who can approve a given step is decided by Novade's approval groups, not by the role.
 
 ## Data model (SQL Server, schema `nv`)
 
@@ -69,7 +73,24 @@ the audit log, and forms/photos created in the new app, so it can be re-run with
 systems run in parallel. Changes made in the new app to a form that came from Novade are overwritten by
 the next import — once a team switches, stop editing that project in Novade.
 
-### 3. API
+### 3. Logins for every Novade user
+```bash
+pip install bcrypt
+python importer/create_users.py --server <server> --user <user> --password <pwd> \
+    --first-password "<shared first password>" --admins "anirudh.verma@smartworlddevelopers.com"
+```
+Creates ~620 accounts (Novade email = login), linked to their Novade approval groups. Everyone must change the
+shared first password at first sign-in. Safe to re-run; existing accounts are not touched.
+
+### 4. Photos (≈100k, 12.9 GB)
+Copy all `novade_photos_partNNN.zip` files to the server, then:
+```bash
+python importer/import_photos.py --zips "D:\novade_photos" --dest "<UPLOAD_DIR>" --server <server> --user <user> --password <pwd>
+```
+Photos are extracted under `<UPLOAD_DIR>/novade/` and linked to their forms; the app then shows them from your server.
+After this, the zips can be archived.
+
+### 5. API
 ```bash
 cd server
 cp .env.example .env      # fill DB_*, JWT_SECRET, ADMIN_EMAIL, ADMIN_PASSWORD
@@ -79,7 +100,7 @@ npm start                 # http://localhost:5055
 The first admin is created automatically from `ADMIN_EMAIL` / `ADMIN_PASSWORD` when no app users exist.
 Uploaded photos go to `UPLOAD_DIR` (default `server/uploads`) — back this folder up.
 
-### 4. Web app
+### 6. Web app
 ```bash
 cd client
 npm install
@@ -104,6 +125,5 @@ cd server && pm2 start src/index.js --name swd-quality && pm2 save && pm2-startu
 ## Known gaps
 - **Defect & case records** were archived inside Novade and are not in the browser export; only their
   counters are (totals by month / trade / contractor). Ask Novade support for a full export if the individual records are needed.
-- **Photo binaries** (≈100k) remain on Novade; only their metadata is imported. Migrate them before the
-  Novade subscription ends (`nv.files.local_path` is ready for it).
+- Photos added in Novade after the photo export stay on Novade until the next export + `import_photos.py` run.
 - Novade custom scripts (`onsubmit`, dashboard JS) are stored in `nv.templates.scripts_json` for reference but not executed.

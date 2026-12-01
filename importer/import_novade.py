@@ -80,7 +80,7 @@ class Loader:
 
     def insert(self, table, cols, rows, label=None):
         """multi-row parameterised INSERT, respecting the 2100-parameter limit."""
-        t0 = datetime.utcnow()
+        t0 = datetime.now(timezone.utc).replace(tzinfo=None)
         rows = list(rows)
         if rows:
             per = max(1, min(1000, 2000 // len(cols)))
@@ -94,14 +94,14 @@ class Loader:
             self.conn.commit()
         self.cur.execute(
             "INSERT INTO nv.import_log(table_name, rows_loaded, started_at, finished_at) VALUES (%s,%s,%s,%s)",
-            (label or table, len(rows), t0, datetime.utcnow()))
+            (label or table, len(rows), t0, datetime.now(timezone.utc).replace(tzinfo=None)))
         self.conn.commit()
         print(f"  {table:28s} {len(rows):>8,d} rows")
         return len(rows)
 
 
 DATA_TABLES = [  # truncated before load (children first)
-    "form_history", "form_values", "forms", "unit_type_templates", "unit_type_locations", "units",
+    "step_approvers", "group_members", "form_history", "form_values", "forms", "unit_type_templates", "unit_type_locations", "units",
     "unit_types", "unit_statuses", "workflow_options", "workflow_rules", "workflow_states",
     "template_fields", "templates", "template_groups", "project_contractors", "comments",
     "mismatch_alerts", "archive_counters", "form_counters", "defect_types", "people_signatures",
@@ -328,6 +328,20 @@ def run(data, L):
              [(str(x["id"]), s(x.get("name")), s(x.get("email")), s(x.get("mobile")), i(x.get("type"), None),
                i(x.get("status"), None), s(x.get("roleid")), s(x.get("groupid"))) for x in g("system.users")])
     L.insert("nv.flex_groups", ["id", "name"], [(x["id"], s(x.get("name"))) for x in g("novaderesources.flexgroups")])
+    L.insert("nv.group_members", ["group_id", "person_id"],
+             sorted({(gid, x["id"]) for x in g("novaderesources.people") for gid in pipe(x.get("flexgroupids"))}))
+
+    # approvers per workflow state and project. Novade "staff" comes in three shapes:
+    #   {"groups": {"<proj>": "gid|gid"}, "users": {"<proj>": "Initiator"}}  or  {"<proj>": "Name|Name"}
+    appr = set()
+    for x in g("forms.states"):
+        for k, v in (js(x.get("staff")) or {}).items():
+            pairs = v.items() if k in ("groups", "users") and isinstance(v, dict) else [(k, v)]
+            for proj, val in pairs:
+                for item in pipe(val):
+                    kind = "group" if k == "groups" else ("initiator" if item == "Initiator" else "person")
+                    appr.add((x["id"], str(proj)[:40], kind, item[:200]))
+    L.insert("nv.step_approvers", ["state_id", "project_id", "kind", "value"], sorted(appr))
     trows = [(x["id"], "project", s(x.get("recordid")), s(x.get("oldvalue"), 400), s(x.get("newvalue"), 400), None, None,
               ts(x.get("date")), i(x.get("status"), None), ts(x.get("submitteddate")), s(x.get("submittedby")))
              for x in g("novaderesources.transfers")]

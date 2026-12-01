@@ -13,6 +13,7 @@ export default function Admin() {
   const imports = useApi(tab === 'import' ? '/admin/import-log' : null, [tab]);
   const [form, setForm] = useState({ name: '', email: '', password: '', role: 'engineer', company_id: '' });
   const [msg, setMsg] = useState({});
+  const [q, setQ] = useState('');
 
   const create = async (e) => {
     e.preventDefault(); setMsg({});
@@ -41,12 +42,15 @@ export default function Admin() {
         <div className="grid-2 wide-left">
           <section className="card">
             <h2>Users</h2>
-            {users.loading ? <Loading /> : (
+            {users.loading ? <Loading /> : (<>
+              <div className="filters"><input placeholder="Search users…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
               <table className="tbl compact">
-                <thead><tr><th>Name</th><th>Email</th><th>Company</th><th>Role</th><th>Last login</th><th>Active</th><th /></tr></thead>
-                <tbody>{users.data.map((u) => (
+                <thead><tr><th>Name</th><th>Email</th><th>Company</th><th>Approval groups</th><th>Role</th><th>Last login</th><th>Active</th><th /></tr></thead>
+                <tbody>{users.data.filter((u) => `${u.name} ${u.email} ${u.company || ''} ${u.approval_groups || ''}`.toLowerCase().includes(q.toLowerCase())).map((u) => (
                   <tr key={u.id}>
-                    <td><b>{u.name}</b></td><td className="small">{u.email}</td><td className="small">{u.company || '—'}</td>
+                    <td><b>{u.name}</b>{u.must_change_password ? <div className="muted small">first password not changed</div> : null}</td>
+                    <td className="small">{u.email}</td><td className="small">{u.company || '—'}</td>
+                    <td className="small muted" style={{ maxWidth: 260 }}>{u.approval_groups || '—'}</td>
                     <td><select value={u.role} onChange={(e) => update(u.id, { role: e.target.value })}>{ROLES.map((r) => <option key={r}>{r}</option>)}</select></td>
                     <td className="small">{fmtDate(u.last_login_at, true)}</td>
                     <td><input type="checkbox" checked={!!u.is_active} onChange={(e) => update(u.id, { is_active: e.target.checked })} /></td>
@@ -54,7 +58,7 @@ export default function Admin() {
                   </tr>
                 ))}</tbody>
               </table>
-            )}
+            </>)}
           </section>
           <section className="card">
             <h2>Add user</h2>

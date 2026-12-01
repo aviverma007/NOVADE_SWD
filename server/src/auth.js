@@ -6,8 +6,8 @@ const SECRET = process.env.JWT_SECRET || 'change-me';
 export const ROLES = ['viewer', 'contractor', 'engineer', 'admin'];
 
 export function sign(user) {
-  return jwt.sign({ id: user.id, email: user.email, name: user.name, role: user.role, company_id: user.company_id },
-    SECRET, { expiresIn: '12h' });
+  return jwt.sign({ id: user.id, email: user.email, name: user.name, role: user.role, company_id: user.company_id,
+    person_id: user.person_id, mcp: user.must_change_password ? 1 : 0 }, SECRET, { expiresIn: '12h' });
 }
 
 export function requireAuth(req, res, next) {
@@ -16,6 +16,9 @@ export function requireAuth(req, res, next) {
   if (!token) return res.status(401).json({ error: 'Not signed in' });
   try {
     req.user = jwt.verify(token, SECRET);
+    // first login with the shared password: only allow changing it
+    if (req.user.mcp && !['/api/auth/password', '/api/auth/me'].includes(req.originalUrl.split('?')[0]))
+      return res.status(403).json({ error: 'Please change your password first', mustChangePassword: true });
     next();
   } catch {
     res.status(401).json({ error: 'Session expired' });

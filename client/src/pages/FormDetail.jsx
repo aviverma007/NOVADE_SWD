@@ -160,10 +160,10 @@ export default function FormDetail() {
   if (error) return <ErrorBox error={error} />;
 
   const isDraft = form.status_no <= 0;
-  const editable = !form.is_closed && !form.is_frozen &&
-    ((isDraft && can(role, 'contractor')) || (!isDraft && can(role, 'engineer')));
-  const canAdvance = !form.is_closed && nextState && (isDraft ? can(role, 'contractor') : can(role, 'engineer'));
-  const canReject = !isDraft && !form.is_closed && can(role, 'engineer');
+  const allowed = !!data.permission?.allowed && can(role, 'contractor');
+  const editable = allowed && !form.is_closed && !form.is_frozen;
+  const canAdvance = allowed && !form.is_closed && !!nextState;
+  const canReject = allowed && !isDraft && !form.is_closed;
   const fields = data.fields.filter((f) => showHidden || !f.is_hidden || vals[f.name]);
 
   const change = async (name, v) => {
@@ -246,6 +246,22 @@ export default function FormDetail() {
         </section>
 
         <div>
+          {!form.is_closed && form.status_no > 0 && (
+            <section className={`card ${allowed ? 'your-turn' : ''}`}>
+              <h2>{allowed ? 'Your turn to act' : 'Waiting for'}</h2>
+              <div className="muted small" style={{ marginBottom: 8 }}>{form.next_action}</div>
+              {data.approvers.length === 0 ? <div className="small">Any engineer</div> : (
+                <div className="chips">
+                  {data.approvers.map((a) => (
+                    <span key={a.kind + a.value} className="chip" title={a.kind}>
+                      {a.kind === 'initiator' ? 'Whoever raised the form' : a.label}{a.kind === 'group' ? <b>{a.members}</b> : null}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {!allowed && data.permission?.reason && <div className="muted small" style={{ marginTop: 8 }}>You can view this form but not act on this step.</div>}
+            </section>
+          )}
           <section className="card">
             <h2>Approval workflow</h2>
             <ol className="steps">

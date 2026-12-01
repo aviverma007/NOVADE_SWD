@@ -15,7 +15,7 @@ export default function Login() {
     try {
       const { token, user } = await api('/auth/login', { method: 'POST', body: { email, password } });
       session.set(token, user);
-      nav('/');
+      nav(user.mustChangePassword ? '/change-password' : '/');
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   };
 
