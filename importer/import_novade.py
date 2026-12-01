@@ -82,6 +82,7 @@ class Loader:
     def __init__(self, conn):
         self.conn = conn
         self.cur = conn.cursor()
+        self.cur.execute("SET QUOTED_IDENTIFIER ON; SET ANSI_NULLS ON; SET ANSI_PADDING ON; SET ANSI_WARNINGS ON; SET ARITHABORT ON; SET CONCAT_NULL_YIELDS_NULL ON; SET NUMERIC_ROUNDABORT OFF;")   # required for the indexed computed column nv.files.form_ref
 
     def insert(self, table, cols, rows, label=None):
         """multi-row parameterised INSERT, respecting the 2100-parameter limit."""

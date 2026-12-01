@@ -40,6 +40,7 @@ def main():
     conn = pymssql.connect(server=a.server, port=a.port, user=a.user, password=a.password,
                            database=a.database, charset="UTF-8")
     cur = conn.cursor()
+    cur.execute("SET QUOTED_IDENTIFIER ON; SET ANSI_NULLS ON; SET ANSI_PADDING ON; SET ANSI_WARNINGS ON; SET ARITHABORT ON; SET CONCAT_NULL_YIELDS_NULL ON; SET NUMERIC_ROUNDABORT OFF;")
     cur.execute("SELECT id FROM nv.files WHERE local_path IS NULL OR local_path LIKE %s", (dest_root + "%",))
     known = {r[0] for r in cur.fetchall()}
     cur.execute("SELECT COUNT(*) FROM nv.files WHERE local_path IS NULL")

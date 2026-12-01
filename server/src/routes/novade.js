@@ -1,0 +1,457 @@
+/* Endpoints for the Novade-identical screens (same tabs, same columns). */
+import { Router } from 'express';
+import { q } from '../db.js';
+
+const r = Router();
+const wrap = (fn) => (req, res, next) => fn(req, res).catch(next);
+
+export const CASE_STATUS = { 0: 'New', 1: 'Pending Start', 2: 'WIP', 3: 'Completed', 7: 'Closed', 9: 'Reopen' };
+export const DEFECT_STATUS = { 0: 'New', 1: 'Pending', 2: 'WIP', 3: 'Rectified', 4: 'Completed', 7: 'Closed', 8: 'Rejected' };
+const page = (req) => ({ off: (Math.max(1, Number(req.query.page || 1)) - 1) * 100, size: 100 });
+const SORT = (req, allowed, def) => {
+  const s = String(req.query.sort || '');
+  const [col, dir] = s.split(':');
+  return allowed[col] ? `${allowed[col]} ${dir === 'desc' ? 'DESC' : 'ASC'}` : def;
+};
+/* form buckets as Novade counts them */
+const BUCKETS = `
+  SUM(CASE WHEN f.status_no = 0 AND f.is_archived = 0 THEN 1 ELSE 0 END) AS draft,
+  SUM(CASE WHEN f.status_no > 0 AND f.is_closed = 0 THEN 1 ELSE 0 END) AS in_progress,
+  SUM(CASE WHEN f.is_closed = 1 THEN 1 ELSE 0 END) AS closed,
+  SUM(CASE WHEN f.status_no < 0 THEN 1 ELSE 0 END) AS rejected,
+  COUNT(*) AS total`;
+
+/* =================== HOME: Dashboard (By Cases … By Forms) =================== */
+r.get('/home/dashboard/:tab', wrap(async (req, res) => {
+  const tab = req.params.tab;
+  if (tab === 'cases' || tab === 'defects') {
+    const t = tab === 'cases' ? 'nv.cases' : 'nv.defects';
+    const cols = tab === 'cases'
+      ? `SUM(CASE WHEN c.status=0 THEN 1 ELSE 0 END) AS new_, SUM(CASE WHEN c.status=1 THEN 1 ELSE 0 END) AS pending,
+         SUM(CASE WHEN c.status=2 THEN 1 ELSE 0 END) AS wip, SUM(CASE WHEN c.status=3 THEN 1 ELSE 0 END) AS completed,
+         SUM(CASE WHEN c.status=7 THEN 1 ELSE 0 END) AS closed`
+      : `SUM(CASE WHEN c.status=0 THEN 1 ELSE 0 END) AS new_, SUM(CASE WHEN c.status=1 THEN 1 ELSE 0 END) AS pending,
+         SUM(CASE WHEN c.status=2 THEN 1 ELSE 0 END) AS wip, SUM(CASE WHEN c.status=3 THEN 1 ELSE 0 END) AS rectified,
+         SUM(CASE WHEN c.status=4 THEN 1 ELSE 0 END) AS completed, SUM(CASE WHEN c.status=7 THEN 1 ELSE 0 END) AS closed`;
+    const rows = await q(`
+      SELECT p.id AS project_id, p.name AS project, (SELECT COUNT(*) FROM nv.units u WHERE u.project_id=p.id) AS units,
+             ${cols.replace(/c\.status/g, 'x.status')}, COUNT(x.id) AS total
+      FROM nv.projects p LEFT JOIN ${t} x ON x.project_id = p.id
+      WHERE p.id IN (SELECT DISTINCT project_id FROM nv.units) AND EXISTS (SELECT 1 FROM nv.forms f WHERE f.project_id=p.id)
+      GROUP BY p.id, p.name ORDER BY p.name`);
+    const aging = await q(`SELECT DATEDIFF(day, created_at, SYSUTCDATETIME()) / 30 AS months, COUNT(*) AS n
+                           FROM ${t} WHERE status = 2 GROUP BY DATEDIFF(day, created_at, SYSUTCDATETIME()) / 30`);
+    return res.json({ rows, aging });
+  }
+  if (tab === 'assignee') {
+    return res.json({ rows: await q(`
+      SELECT a.name AS assignee,
+        SUM(CASE WHEN d.status=2 THEN 1 ELSE 0 END) AS wip, SUM(CASE WHEN d.status=3 THEN 1 ELSE 0 END) AS rectified,
+        SUM(CASE WHEN d.status=4 THEN 1 ELSE 0 END) AS completed, COUNT(d.id) AS total,
+        AVG(CASE WHEN d.rectified_at IS NOT NULL THEN DATEDIFF(day, d.created_at, d.rectified_at) END) AS response_days
+      FROM (SELECT id, name FROM nv.companies UNION ALL SELECT id, name FROM nv.flex_groups) a
+      LEFT JOIN nv.defects d ON d.contractor_id = a.id
+      GROUP BY a.name ORDER BY a.name`) });
+  }
+  if (tab === 'user') {
+    const [defects, cases] = await q(`
+      SELECT TOP 50 lodged_by AS name, COUNT(*) AS n FROM nv.defects WHERE created_at >= DATEADD(day,-30,SYSUTCDATETIME()) GROUP BY lodged_by ORDER BY n DESC;
+      SELECT TOP 50 owner AS name, COUNT(*) AS n FROM nv.cases WHERE created_at >= DATEADD(day,-30,SYSUTCDATETIME()) GROUP BY owner ORDER BY n DESC;`);
+    return res.json({ defects, cases });
+  }
+  if (tab === 'type') {
+    return res.json({ rows: await q(`SELECT type, subtype, COUNT(*) AS n FROM nv.defects GROUP BY type, subtype ORDER BY n DESC`) });
+  }
+  if (tab === 'date') {
+    return res.json({ rows: await q(`SELECT FORMAT(created_at,'yyyy-MM') AS month, COUNT(*) AS lodged,
+        SUM(CASE WHEN closed_at IS NOT NULL THEN 1 ELSE 0 END) AS closed FROM nv.defects
+        WHERE created_at IS NOT NULL GROUP BY FORMAT(created_at,'yyyy-MM') ORDER BY month`) });
+  }
+  if (tab === 'forms') {
+    return res.json({ rows: await q(`
+      WITH uf AS (
+        SELECT u.id, u.project_id, COUNT(f.id) AS n,
+               SUM(CASE WHEN f.is_closed=0 AND f.status_no>=0 THEN 1 ELSE 0 END) AS open_n,
+               SUM(CASE WHEN f.status_no<0 THEN 1 ELSE 0 END) AS rej_n
+        FROM nv.units u LEFT JOIN nv.v_forms f ON f.unit_id=u.id GROUP BY u.id, u.project_id)
+      SELECT p.id AS project_id, p.name AS project,
+        (SELECT COUNT(*) FROM uf WHERE uf.project_id=p.id) AS units,
+        (SELECT COUNT(*) FROM uf WHERE uf.project_id=p.id AND n=0) AS units_no_form,
+        (SELECT COUNT(*) FROM uf WHERE uf.project_id=p.id AND open_n>0) AS units_in_progress,
+        (SELECT COUNT(*) FROM uf WHERE uf.project_id=p.id AND n>0 AND open_n=0 AND rej_n=0) AS units_all_closed,
+        (SELECT COUNT(*) FROM uf WHERE uf.project_id=p.id AND rej_n>0) AS units_rejected,
+        b.draft, b.in_progress, b.closed, b.rejected, b.total
+      FROM nv.projects p CROSS APPLY (SELECT ${BUCKETS} FROM nv.v_forms f WHERE f.project_id=p.id) b
+      WHERE EXISTS (SELECT 1 FROM nv.units u WHERE u.project_id=p.id) ORDER BY p.name`) });
+  }
+  res.status(404).json({ error: 'Unknown tab' });
+}));
+
+/* =================== HOME: My Actions (Defects | Forms per project) =================== */
+r.get('/home/my-actions', wrap(async (req, res) => {
+  const [defects, forms] = await q(`
+    SELECT p.name AS project, p.id AS project_id,
+      SUM(CASE WHEN d.status IN (2,3) THEN 1 ELSE 0 END) AS to_complete,
+      SUM(CASE WHEN d.status=0 OR d.contractor_id IS NULL THEN 1 ELSE 0 END) AS to_assign
+    FROM nv.projects p JOIN nv.defects d ON d.project_id=p.id AND d.status NOT IN (7,8)
+    GROUP BY p.name, p.id;
+    SELECT p.name AS project, p.id AS project_id,
+      SUM(CASE WHEN f.status_no=0 AND f.owner_name=@uname THEN 1 ELSE 0 END) AS drafts,
+      0 AS action_required, 0 AS cc
+    FROM nv.projects p JOIN nv.v_forms f ON f.project_id=p.id AND f.is_closed=0
+    GROUP BY p.name, p.id HAVING SUM(CASE WHEN f.status_no=0 AND f.owner_name=@uname THEN 1 ELSE 0 END) > 0;`,
+  { uname: req.user.name || '#' });
+  res.json({ defects, forms });
+}));
+
+/* =================== PROJECT: Overview =================== */
+r.get('/projects/:id/overview', wrap(async (req, res) => {
+  const id = req.params.id;
+  const [[cases], casesBy, [defects], defectsBy, types, assignees, [forms], formsBy] = await q(`
+    SELECT COUNT(*) AS total, SUM(CASE WHEN status=0 THEN 1 ELSE 0 END) AS to_confirm,
+           SUM(CASE WHEN status=2 THEN 1 ELSE 0 END) AS to_complete, SUM(CASE WHEN status=3 THEN 1 ELSE 0 END) AS ready_to_complete,
+           SUM(CASE WHEN status=4 THEN 1 ELSE 0 END) AS to_close FROM nv.cases WHERE project_id=@id;
+    SELECT status, COUNT(*) AS n FROM nv.cases WHERE project_id=@id GROUP BY status;
+    SELECT COUNT(*) AS total, SUM(CASE WHEN status IN (2,3) THEN 1 ELSE 0 END) AS to_complete,
+           SUM(CASE WHEN status=4 THEN 1 ELSE 0 END) AS to_close, SUM(CASE WHEN status=0 OR contractor_id IS NULL THEN 1 ELSE 0 END) AS to_assign
+    FROM nv.defects WHERE project_id=@id AND status NOT IN (8);
+    SELECT status, COUNT(*) AS n FROM nv.defects WHERE project_id=@id GROUP BY status;
+    SELECT TOP 5 type, COUNT(*) AS n FROM nv.defects WHERE project_id=@id GROUP BY type ORDER BY n DESC;
+    SELECT TOP 5 COALESCE(c.name, d.contractor_id) AS name, COUNT(*) AS n FROM nv.defects d LEFT JOIN nv.companies c ON c.id=d.contractor_id
+      WHERE d.project_id=@id GROUP BY COALESCE(c.name, d.contractor_id) ORDER BY n DESC;
+    SELECT COUNT(*) AS total, SUM(CASE WHEN status_no > 0 AND is_closed = 0 THEN 1 ELSE 0 END) AS action_required FROM nv.v_forms WHERE project_id=@id;
+    SELECT TOP 15 template_name, COUNT(*) AS n FROM nv.v_forms WHERE project_id=@id GROUP BY template_name ORDER BY n DESC;`, { id });
+  const boards = await q(`SELECT d.id, d.name FROM nv.dashboards d JOIN nv.project_links l ON l.entity='dashboard' AND l.entity_id=d.id
+                          WHERE l.project_id=@id ORDER BY d.rank_no, d.name`, { id });
+  res.json({ cases, casesBy, defects, defectsBy, types, assignees, forms, formsBy, boards,
+             caseStatus: CASE_STATUS, defectStatus: DEFECT_STATUS });
+}));
+
+/* =================== PROJECT: dashboard tabs (Finishes Tracker, Task Progress, QNCR …) =================== */
+const boardKind = (name) => {
+  const n = name.toLowerCase();
+  if (n.includes('task progress')) return { kind: 'progress' };
+  if (n.includes('ncr')) return { kind: 'ncr', group: 'NCR' };
+  if (n.includes('mir')) return { kind: 'list', group: 'MIR' };
+  if (n.includes('mep')) return { kind: 'list', group: 'MEP' };
+  if (n.includes('pour')) return { kind: 'list', group: 'Pour' };
+  if (n.includes('finishes dashboard')) return { kind: 'list', group: 'Finishes' };
+  return { kind: 'tracker' };
+};
+r.get('/projects/:id/boards/:bid', wrap(async (req, res) => {
+  const { id, bid } = req.params;
+  const [b] = await q('SELECT id, name FROM nv.dashboards WHERE id=@bid', { bid });
+  if (!b) return res.status(404).json({ error: 'Dashboard not found' });
+  const k = boardKind(b.name);
+  const f = req.query;
+  const p = { id, group: k.group ? `%${k.group}%` : '%', block: f.block || '', level: f.level || '', unit: f.unit ? `%${f.unit}%` : '%',
+              tname: f.template ? `%${f.template}%` : '%', num: f.number ? `%${f.number}%` : '%', status: f.status || '',
+              creator: f.creator ? `%${f.creator}%` : '%', from: f.from || null, to: f.to || null, ...page(req) };
+  const where = `v.project_id=@id AND ISNULL(v.template_group,'') + ' ' + ISNULL(v.template_name,'') LIKE @group
+    AND (@block='' OR v.block=@block) AND (@level='' OR v.level=@level) AND ISNULL(v.unit_name,'') LIKE @unit
+    AND v.template_name LIKE @tname AND ISNULL(v.form_no,'') LIKE @num AND (@status='' OR v.status_name=@status)
+    AND ISNULL(ISNULL(v.owner_company, v.owner_name),'') LIKE @creator
+    AND (@from IS NULL OR v.created_at >= @from) AND (@to IS NULL OR v.created_at < DATEADD(day,1,@to))
+    ${k.kind === 'ncr' ? "AND (v.template_name LIKE '%NCR%' OR v.template_name LIKE '%NON CONFORMANCE%')" : ''}
+    ${k.kind === 'progress' ? 'AND v.status_no > 0' : ''}`;
+  const [rows, [{ total }], opts] = await q(`
+    SELECT v.id, v.project_name, v.block, v.level, v.unit_name, v.template_name, v.form_no, v.status_name, v.status_no, v.is_closed,
+           ISNULL(v.owner_company, v.owner_name) AS creator, v.created_at, v.updated_at,
+           (SELECT MAX(h.acted_at) FROM nv.form_history h WHERE h.form_id=v.id AND h.seq>1) AS latest_approval
+    FROM nv.v_forms v WHERE ${where} ORDER BY v.created_at DESC OFFSET @off ROWS FETCH NEXT @size ROWS ONLY;
+    SELECT COUNT(*) AS total FROM nv.v_forms v WHERE ${where};
+    SELECT DISTINCT v.block, v.level, v.status_name FROM nv.v_forms v WHERE v.project_id=@id AND ISNULL(v.template_group,'') + ' ' + ISNULL(v.template_name,'') LIKE @group;`, p);
+  let ncr = null;
+  if (k.kind === 'ncr' && rows.length) {
+    // NCR columns come from the form fields (description, repetition, contractor, engineer, risk, closure date)
+    const ids = rows.map((x) => `'${String(x.id).replace(/'/g, "''")}'`).join(',');
+    ncr = await q(`SELECT v.form_id, tf.label, v.value FROM nv.form_values v JOIN nv.forms f ON f.id=v.form_id
+                   JOIN nv.template_fields tf ON tf.template_id=f.template_id AND tf.name=v.field_name
+                   WHERE v.form_id IN (${ids}) AND (tf.label LIKE '%Description%' OR tf.label LIKE '%Repetition%' OR tf.label LIKE '%Contractor%'
+                     OR tf.label LIKE '%Engineer%' OR tf.label LIKE '%Risk%' OR tf.label LIKE '%Closure%')`);
+  }
+  res.json({ board: b, kind: k.kind, rows, total, ncr,
+             blocks: [...new Set(opts.map((o) => o.block).filter(Boolean))].sort(),
+             levels: [...new Set(opts.map((o) => o.level).filter(Boolean))].sort(),
+             statuses: [...new Set(opts.map((o) => o.status_name).filter(Boolean))].sort() });
+}));
+
+/* =================== PROJECT: Units / Common Areas =================== */
+r.get('/projects/:id/unitlist', wrap(async (req, res) => {
+  const common = req.query.common === '1';
+  const p = { id: req.params.id, s: `%${req.query.search || ''}%`, block: req.query.block || '', level: req.query.level || '', ...page(req) };
+  const order = SORT(req, { cluster: 'u.block', floor: 'u.level', plot: 'u.name', forms: 'forms', defects: 'defects', cases: 'cases' }, 'u.block, u.rank_no, u.name');
+  const where = `u.project_id=@id AND ${common ? '' : 'NOT '}(ISNULL(ut.name,'') LIKE 'common[_]%')
+    AND (u.name LIKE @s OR ISNULL(u.block,'') LIKE @s OR ISNULL(u.level,'') LIKE @s)
+    AND (@block='' OR u.block=@block) AND (@level='' OR u.level=@level)`;
+  const [rows, [{ total }]] = await q(`
+    SELECT u.id, u.block AS cluster, u.level AS floor, u.name AS plot, ISNULL(us.name, 'None') AS tags,
+      (SELECT COUNT(*) FROM nv.cases c WHERE c.unit_id=u.id AND c.is_archived=0) AS cases,
+      (SELECT COUNT(*) FROM nv.defects d WHERE d.unit_id=u.id AND d.is_archived=0) AS defects,
+      (SELECT COUNT(*) FROM nv.forms f WHERE f.unit_id=u.id AND f.is_archived=0 AND f.is_deleted=0) AS forms,
+      0 AS inspections, 0 AS requests
+    FROM nv.units u LEFT JOIN nv.unit_types ut ON ut.id=u.unit_type_id LEFT JOIN nv.unit_statuses us ON us.id=u.status_id
+    WHERE ${where} ORDER BY ${order} OFFSET @off ROWS FETCH NEXT @size ROWS ONLY;
+    SELECT COUNT(*) AS total FROM nv.units u LEFT JOIN nv.unit_types ut ON ut.id=u.unit_type_id WHERE ${where};`, p);
+  res.json({ rows, total });
+}));
+
+/* unit detail tabs: Defects · Cases · Forms · Info · Drawing · Archive · Photos */
+r.get('/units/:id/tab/:tab', wrap(async (req, res) => {
+  const { id, tab } = req.params;
+  if (tab === 'defects') return res.json(await q(`SELECT id, location, type, subtype, description, status, created_at FROM nv.defects WHERE unit_id=@id ORDER BY created_at DESC`, { id }));
+  if (tab === 'cases') return res.json(await q(`SELECT id, ref AS case_number, status, owner AS lodged_by, created_at FROM nv.cases WHERE unit_id=@id ORDER BY created_at DESC`, { id }));
+  if (tab === 'forms') {
+    // every template available on this unit type, with its form (or "Not created")
+    const [[u]] = [await q('SELECT unit_type_id FROM nv.units WHERE id=@id', { id })];
+    const rows = await q(`
+      SELECT t.id AS template_id, t.name AS template_name, g.name AS group_name,
+             f.id, f.form_no, f.status_name, f.status_no, f.is_closed, f.created_at, ISNULL(f.owner_company, f.owner_name) AS creator,
+             (SELECT COUNT(*) FROM nv.forms x WHERE x.unit_id=@id AND x.template_id=t.id AND x.is_deleted=0) AS n
+      FROM (SELECT DISTINCT template_id FROM nv.unit_type_templates WHERE unit_type_id=@ut
+            UNION SELECT DISTINCT template_id FROM nv.forms WHERE unit_id=@id) tt
+      JOIN nv.templates t ON t.id=tt.template_id LEFT JOIN nv.template_groups g ON g.id=t.group_id
+      OUTER APPLY (SELECT TOP 1 v.* FROM nv.v_forms v WHERE v.unit_id=@id AND v.template_id=t.id ORDER BY v.created_at DESC) f
+      ORDER BY CASE WHEN f.id IS NULL THEN 1 ELSE 0 END, t.name`, { id, ut: u?.unit_type_id || '' });
+    const done = rows.filter((x) => x.is_closed).length;
+    return res.json({ rows, progress: rows.length ? Math.round((done / rows.length) * 10000) / 100 : 0 });
+  }
+  if (tab === 'info') return res.json(await q(`SELECT u.*, ut.name AS unit_type FROM nv.units u LEFT JOIN nv.unit_types ut ON ut.id=u.unit_type_id WHERE u.id=@id`, { id }));
+  if (tab === 'drawing') return res.json(await q(`SELECT ut.plan_file_id, ut.name, fi.name AS file_name, fi.local_path FROM nv.units u JOIN nv.unit_types ut ON ut.id=u.unit_type_id LEFT JOIN nv.files fi ON fi.id=ut.plan_file_id WHERE u.id=@id`, { id }));
+  if (tab === 'archive') return res.json(await q(`SELECT template_name, COUNT(*) AS n FROM nv.v_forms WHERE unit_id=@id AND is_archived=1 GROUP BY template_name ORDER BY template_name`, { id }));
+  if (tab === 'photos') return res.json(await q(`SELECT fi.id, fi.name, fi.created_at, CASE WHEN fi.local_path IS NULL THEN 0 ELSE 1 END AS is_local
+      FROM nv.files fi JOIN nv.forms f ON fi.form_ref = f.id WHERE f.unit_id=@id ORDER BY fi.created_at DESC`, { id }));
+  res.status(404).json({ error: 'Unknown tab' });
+}));
+
+/* =================== PROJECT: Mismatch Time Alert =================== */
+r.get('/projects/:id/mismatch', wrap(async (req, res) => {
+  const p = { id: req.params.id, ...page(req) };
+  const [rows, [{ total }]] = await q(`
+    SELECT a.id, CASE WHEN a.record_table LIKE '%units%' THEN 'Forms' ELSE a.record_table END AS objects,
+           ISNULL(v.form_no, 'Delete or Archived') AS name, v.template_name AS type, a.action, a.owner AS [user],
+           a.mismatch_at AS last_recorded, a.expected_at AS mismatched, v.id AS form_id
+    FROM nv.mismatch_alerts a LEFT JOIN nv.v_forms v ON v.id = a.record_id
+    WHERE a.project_id=@id ORDER BY a.mismatch_at DESC OFFSET @off ROWS FETCH NEXT @size ROWS ONLY;
+    SELECT COUNT(*) AS total FROM nv.mismatch_alerts WHERE project_id=@id;`, p);
+  res.json({ rows, total });
+}));
+
+/* =================== DEFECTS: Cases / Defects lists, by units, assignees =================== */
+r.get('/projects/:id/cases', wrap(async (req, res) => {
+  const st = req.query.status;    // all | archived | <number>
+  const p = { id: req.params.id, st: st && /^\d+$/.test(st) ? Number(st) : -99, ...page(req) };
+  const where = `c.project_id=@id ${st === 'archived' ? 'AND c.is_archived=1' : st && st !== 'all' ? 'AND c.status=@st AND c.is_archived=0' : 'AND c.is_archived=0'}`;
+  const [rows, [{ total }]] = await q(`
+    SELECT c.id, u.block AS cluster, u.level AS floor, u.name AS plot, c.ref AS case_number,
+           (SELECT COUNT(*) FROM nv.defects d WHERE d.case_id=c.id) AS defects, NULL AS tag, c.owner AS lodged_by,
+           c.created_at AS lodge_date, c.confirmed_at AS submitted_date, COALESCE(c.completed_at, c.target_date) AS target_date, c.status
+    FROM nv.cases c LEFT JOIN nv.units u ON u.id=c.unit_id WHERE ${where}
+    ORDER BY c.created_at DESC OFFSET @off ROWS FETCH NEXT @size ROWS ONLY;
+    SELECT COUNT(*) AS total FROM nv.cases c WHERE ${where};`, p);
+  res.json({ rows, total });
+}));
+
+r.get('/projects/:id/defectlist', wrap(async (req, res) => {
+  const st = req.query.status;
+  const p = { id: req.params.id, st: st && /^\d+$/.test(st) ? Number(st) : -99, ...page(req) };
+  const extra = st === 'high' ? 'AND d.priority > 0' : st === 'unassigned' ? 'AND d.contractor_id IS NULL'
+    : st === 'archived' ? '' : st && st !== 'all' ? 'AND d.status=@st' : '';
+  const where = `d.project_id=@id AND d.is_archived=${st === 'archived' ? 1 : 0} ${extra}`;
+  const [rows, [{ total }]] = await q(`
+    SELECT d.id, u.block AS cluster, u.level AS floor, u.name AS plot, d.number, d.location, d.type, d.subtype, d.description,
+           COALESCE(c.name, d.contractor_id) AS assignee, d.status, d.created_at AS lodge_date, d.target_date, d.closed_at
+    FROM nv.defects d LEFT JOIN nv.units u ON u.id=d.unit_id LEFT JOIN nv.companies c ON c.id=d.contractor_id WHERE ${where}
+    ORDER BY d.created_at DESC OFFSET @off ROWS FETCH NEXT @size ROWS ONLY;
+    SELECT COUNT(*) AS total FROM nv.defects d WHERE ${where};`, p);
+  res.json({ rows, total });
+}));
+
+r.get('/projects/:id/defects-by-units', wrap(async (req, res) => {
+  const tab = req.query.tab || 'all';
+  const p = { id: req.params.id, ...page(req) };
+  const having = {
+    all: '', open: 'HAVING SUM(CASE WHEN d.status NOT IN (7,8) THEN 1 ELSE 0 END) > 0',
+    new: 'HAVING SUM(CASE WHEN d.status=0 THEN 1 ELSE 0 END) > 0', wip: 'HAVING SUM(CASE WHEN d.status=2 THEN 1 ELSE 0 END) > 0',
+    d7: 'HAVING MAX(CASE WHEN d.status NOT IN (7,8) THEN DATEDIFF(day,d.created_at,SYSUTCDATETIME()) END) < 7',
+    d14: 'HAVING MAX(CASE WHEN d.status NOT IN (7,8) THEN DATEDIFF(day,d.created_at,SYSUTCDATETIME()) END) BETWEEN 7 AND 14',
+    d22: 'HAVING MAX(CASE WHEN d.status NOT IN (7,8) THEN DATEDIFF(day,d.created_at,SYSUTCDATETIME()) END) BETWEEN 15 AND 22',
+    d30: 'HAVING MAX(CASE WHEN d.status NOT IN (7,8) THEN DATEDIFF(day,d.created_at,SYSUTCDATETIME()) END) BETWEEN 23 AND 30',
+    d31: 'HAVING MAX(CASE WHEN d.status NOT IN (7,8) THEN DATEDIFF(day,d.created_at,SYSUTCDATETIME()) END) > 30',
+    overdue: 'HAVING SUM(CASE WHEN d.status NOT IN (7,8) AND d.target_date < SYSUTCDATETIME() THEN 1 ELSE 0 END) > 0',
+    completed: 'HAVING SUM(CASE WHEN d.status=4 THEN 1 ELSE 0 END) > 0',
+    closed: 'HAVING COUNT(d.id) > 0 AND SUM(CASE WHEN d.status NOT IN (7,8) THEN 1 ELSE 0 END) = 0',
+    notinspected: 'HAVING COUNT(d.id) = 0',
+  }[tab] ?? '';
+  const base = `SELECT u.id, u.block AS cluster, u.level AS floor, u.name AS plot, ISNULL(us.name,'') AS tags, u.manager AS owner, u.rank_no,
+      SUM(CASE WHEN d.status=0 THEN 1 ELSE 0 END) AS new_, SUM(CASE WHEN d.status IN (1,2) THEN 1 ELSE 0 END) AS wip,
+      SUM(CASE WHEN d.status=3 THEN 1 ELSE 0 END) AS rectified, SUM(CASE WHEN d.status=4 THEN 1 ELSE 0 END) AS completed,
+      SUM(CASE WHEN d.status=7 AND d.is_archived=0 THEN 1 ELSE 0 END) AS closed
+    FROM nv.units u LEFT JOIN nv.unit_statuses us ON us.id=u.status_id LEFT JOIN nv.defects d ON d.unit_id=u.id
+    WHERE u.project_id=@id GROUP BY u.id, u.block, u.level, u.name, us.name, u.manager, u.rank_no ${having}`;
+  const [rows, [{ total }], counts] = await q(`
+    ${base} ORDER BY u.block, u.level, u.rank_no, u.name OFFSET @off ROWS FETCH NEXT @size ROWS ONLY;
+    SELECT COUNT(*) AS total FROM (${base}) x;
+    SELECT (SELECT COUNT(*) FROM nv.units WHERE project_id=@id) AS all_,
+           (SELECT COUNT(DISTINCT unit_id) FROM nv.defects WHERE project_id=@id) AS inspected;`, p);
+  const c = counts[0];
+  res.json({ rows, total, counts: { all: c.all_, notinspected: c.all_ - c.inspected } });
+}));
+
+/* DEFECTS dashboard: all 10 tabs in one call */
+r.get('/projects/:id/defects-dashboard', wrap(async (req, res) => {
+  const id = req.params.id;
+  const [cs, ds, [hp], [pl], byMonth, uDef, uCase, byType, byCluster, [rt], [crt], byAssignee, plots] = await q(`
+    SELECT status, COUNT(*) AS n FROM nv.cases WHERE project_id=@id GROUP BY status;
+    SELECT status, COUNT(*) AS n FROM nv.defects WHERE project_id=@id GROUP BY status;
+    SELECT COUNT(*) AS n FROM nv.defects WHERE project_id=@id AND priority > 0;
+    SELECT SUM(CASE WHEN o>0 THEN 1 ELSE 0 END) AS open_, SUM(CASE WHEN n>0 AND o=0 AND c4>0 THEN 1 ELSE 0 END) AS completed,
+           SUM(CASE WHEN n>0 AND o=0 THEN 1 ELSE 0 END) AS closed, SUM(CASE WHEN n=0 THEN 1 ELSE 0 END) AS not_inspected
+    FROM (SELECT u.id, COUNT(d.id) n, SUM(CASE WHEN d.status NOT IN (7,8) THEN 1 ELSE 0 END) o, SUM(CASE WHEN d.status=4 THEN 1 ELSE 0 END) c4
+          FROM nv.units u LEFT JOIN nv.defects d ON d.unit_id=u.id WHERE u.project_id=@id GROUP BY u.id) x;
+    SELECT FORMAT(created_at,'yyyy-MM') AS month, COUNT(*) AS lodged, SUM(CASE WHEN status IN (7,8) THEN 1 ELSE 0 END) AS closed
+      FROM nv.defects WHERE project_id=@id AND created_at IS NOT NULL GROUP BY FORMAT(created_at,'yyyy-MM') ORDER BY month;
+    SELECT TOP 30 lodged_by AS name, COUNT(*) AS n FROM nv.defects WHERE project_id=@id AND created_at >= DATEADD(day,-30,SYSUTCDATETIME()) GROUP BY lodged_by ORDER BY n DESC;
+    SELECT TOP 30 owner AS name, COUNT(*) AS n FROM nv.cases WHERE project_id=@id AND created_at >= DATEADD(day,-30,SYSUTCDATETIME()) GROUP BY owner ORDER BY n DESC;
+    SELECT type, COUNT(*) AS n, AVG(CASE WHEN rectified_at IS NOT NULL THEN DATEDIFF(day, created_at, rectified_at) END) AS median_days
+      FROM nv.defects WHERE project_id=@id GROUP BY type ORDER BY n DESC;
+    SELECT u.block AS cluster, COUNT(DISTINCT u.id) AS total_plot,
+           COUNT(DISTINCT CASE WHEN c.status=7 THEN u.id END) AS plot_done,
+           COUNT(DISTINCT CASE WHEN c.status<>7 THEN u.id END) AS plot_open,
+           COUNT(c.id) AS total_cases, SUM(CASE WHEN c.status<>7 THEN 1 ELSE 0 END) AS open_cases, SUM(CASE WHEN c.status=7 THEN 1 ELSE 0 END) AS closed_cases
+      FROM nv.units u LEFT JOIN nv.cases c ON c.unit_id=u.id WHERE u.project_id=@id GROUP BY u.block ORDER BY u.block;
+    SELECT CAST(100.0*SUM(CASE WHEN DATEDIFF(day,created_at,COALESCE(completed_at,closed_at)) <= 15 THEN 1 ELSE 0 END)/NULLIF(COUNT(*),0) AS DECIMAL(6,2)) AS within15,
+           AVG(DATEDIFF(day,created_at,COALESCE(completed_at,closed_at))) AS avg_days FROM nv.defects WHERE project_id=@id AND COALESCE(completed_at,closed_at) IS NOT NULL;
+    SELECT AVG(DATEDIFF(day,created_at,COALESCE(completed_at,closed_at))) AS avg_days FROM nv.cases WHERE project_id=@id AND COALESCE(completed_at,closed_at) IS NOT NULL;
+    SELECT COALESCE(c.name, d.contractor_id, '(unassigned)') AS name, SUM(CASE WHEN d.status=2 THEN 1 ELSE 0 END) AS wip,
+           SUM(CASE WHEN d.status=4 THEN 1 ELSE 0 END) AS completed, SUM(CASE WHEN d.status=7 THEN 1 ELSE 0 END) AS closed, COUNT(*) AS total
+      FROM nv.defects d LEFT JOIN nv.companies c ON c.id=d.contractor_id WHERE d.project_id=@id GROUP BY COALESCE(c.name, d.contractor_id, '(unassigned)') ORDER BY total DESC;
+    SELECT u.id, u.block, u.name, u.rank_no, SUM(CASE WHEN d.status NOT IN (7,8) THEN 1 ELSE 0 END) AS open_, SUM(CASE WHEN d.status IN (7,8) THEN 1 ELSE 0 END) AS closed
+      FROM nv.units u LEFT JOIN nv.defects d ON d.unit_id=u.id WHERE u.project_id=@id GROUP BY u.id, u.block, u.name, u.rank_no ORDER BY u.block, u.rank_no, u.name;`, { id });
+  const DS = { 0: 'New', 2: 'WIP', 3: 'Rectified', 4: 'Completed', 7: 'Closed', 8: 'Rejected' };
+  const CS = { 0: 'New', 1: 'Pending Start', 2: 'WIP', 3: 'Completed', 7: 'Closed', 9: 'Reopen' };
+  const dTotal = ds.reduce((s, x) => s + x.n, 0) || 1;
+  const grid = {};
+  plots.forEach((u) => { (grid[u.block || '-'] = grid[u.block || '-'] || []).push({ id: u.id, name: u.name, open: u.open_, closed: u.closed }); });
+  const tc = byCluster.reduce((a, c) => ({ plots: a.plots + c.total_plot, done: a.done + c.plot_done, cases: a.cases + c.total_cases, closed: a.closed + c.closed_cases }), { plots: 0, done: 0, cases: 0, closed: 0 });
+  res.json({
+    inconsistent: cs.filter((x) => !(x.status in CS)).reduce((s, x) => s + x.n, 0),
+    highPriority: hp.n,
+    casesByStatus: cs.map((x) => ({ name: CS[x.status] || `Status ${x.status}`, n: x.n })),
+    defectsByStatus: Object.entries(DS).map(([k, name]) => { const nn = ds.filter((x) => String(x.status) === k).reduce((s, x) => s + x.n, 0); return { name, n: nn, pct: Math.round((nn / dTotal) * 100) }; }),
+    plots: { open: pl.open_ || 0, completed: pl.completed || 0, closed: pl.closed || 0, not_inspected: pl.not_inspected || 0 },
+    byMonth, userDefects: uDef, userCases: uCase, byType,
+    byCluster: byCluster.map((c) => ({ ...c, signed_pct: c.total_cases ? Math.round((c.closed_cases / c.total_cases) * 100) : 0 })),
+    clusterTotals: { plot_done_pct: tc.plots ? Math.round((tc.done / tc.plots) * 10000) / 100 : 0, signed_pct: tc.cases ? Math.round((tc.closed / tc.cases) * 100) : 0 },
+    within15: rt?.within15 ?? 0, avgDays: rt?.avg_days, caseAvgDays: crt?.avg_days, byAssignee,
+    plotGrid: Object.entries(grid).map(([cluster, units]) => ({ cluster, units })),
+  });
+}));
+
+r.get('/projects/:id/assignees', wrap(async (req, res) => {
+  const tab = req.query.tab || 'all';
+  const having = { wip: 'WHERE x.wip > 0', overdue: 'WHERE x.overdue > 0', completed: 'WHERE x.completed > 0' }[tab] || '';
+  res.json(await q(`
+    WITH a AS (
+      SELECT c.id, c.name FROM nv.companies c JOIN nv.project_links l ON l.entity='company' AND l.entity_id=c.id AND l.project_id=@id
+      UNION SELECT g.id, g.name FROM nv.flex_groups g
+      UNION SELECT p.id, p.name FROM nv.people p JOIN nv.project_links l ON l.entity='person' AND l.entity_id=p.id AND l.project_id=@id WHERE p.delisted=0),
+    x AS (
+      SELECT a.id, a.name AS assignee,
+        SUM(CASE WHEN d.status=2 THEN 1 ELSE 0 END) AS wip, SUM(CASE WHEN d.status=3 THEN 1 ELSE 0 END) AS rectified,
+        SUM(CASE WHEN d.status NOT IN (7,8) AND d.target_date < SYSUTCDATETIME() THEN 1 ELSE 0 END) AS overdue,
+        SUM(CASE WHEN d.status=4 THEN 1 ELSE 0 END) AS completed, COUNT(d.id) AS total,
+        AVG(CASE WHEN COALESCE(d.completed_at, d.closed_at) IS NOT NULL THEN DATEDIFF(hour, d.created_at, COALESCE(d.completed_at, d.closed_at)) END) AS response_hours
+      FROM a LEFT JOIN nv.defects d ON d.project_id=@id AND (d.contractor_id=a.id OR d.contractor_id='p.'+a.id OR d.contractor_id='f.'+a.id)
+      GROUP BY a.id, a.name)
+    SELECT * FROM x ${having} ORDER BY x.assignee`, { id: req.params.id }));
+}));
+
+r.get('/projects/:id/form-counts', wrap(async (req, res) => {
+  const [c] = await q(`SELECT COUNT(*) AS all_, SUM(CASE WHEN status_no=0 THEN 1 ELSE 0 END) AS draft,
+      SUM(CASE WHEN status_no>0 AND is_closed=0 THEN 1 ELSE 0 END) AS open_, SUM(CASE WHEN is_closed=1 THEN 1 ELSE 0 END) AS closed,
+      SUM(CASE WHEN status_no<0 THEN 1 ELSE 0 END) AS rejected FROM nv.v_forms WHERE project_id=@id AND is_archived=0`, { id: req.params.id });
+  res.json({ all: c.all_, draft: c.draft, open: c.open_, closed: c.closed, rejected: c.rejected });
+}));
+
+/* =================== FORMS: by units, types, files, recycle bin =================== */
+const UNIT_FORM_AGG = `SELECT u.id, u.block AS cluster, u.level AS floor, u.name AS plot, u.rank_no,
+      SUM(CASE WHEN f.status_no = 0 THEN 1 ELSE 0 END) AS draft, SUM(CASE WHEN f.status_no > 0 AND f.is_closed = 0 THEN 1 ELSE 0 END) AS in_progress,
+      SUM(CASE WHEN f.is_closed = 1 THEN 1 ELSE 0 END) AS closed, SUM(CASE WHEN f.status_no < 0 THEN 1 ELSE 0 END) AS rejected, COUNT(f.id) AS total
+    FROM nv.units u LEFT JOIN nv.v_forms f ON f.unit_id=u.id AND f.is_archived=0 WHERE u.project_id=@id
+    GROUP BY u.id, u.block, u.level, u.name, u.rank_no`;
+const UF_FILTER = { all: '1=1', noform: 'total = 0', wip: '(draft + in_progress) > 0', closed: 'total > 0 AND draft = 0 AND in_progress = 0 AND rejected = 0', rejected: 'rejected > 0' };
+r.get('/projects/:id/forms-by-units', wrap(async (req, res) => {
+  const tab = UF_FILTER[req.query.tab] ? req.query.tab : 'all';
+  const p = { id: req.params.id, ...page(req) };
+  const [rows, [{ total }], [c]] = await q(`
+    SELECT * FROM (${UNIT_FORM_AGG}) x WHERE ${UF_FILTER[tab]} ORDER BY cluster, floor, rank_no, plot OFFSET @off ROWS FETCH NEXT @size ROWS ONLY;
+    SELECT COUNT(*) AS total FROM (${UNIT_FORM_AGG}) x WHERE ${UF_FILTER[tab]};
+    SELECT COUNT(*) AS all_, SUM(CASE WHEN ${UF_FILTER.noform} THEN 1 ELSE 0 END) AS noform, SUM(CASE WHEN ${UF_FILTER.wip} THEN 1 ELSE 0 END) AS wip,
+           SUM(CASE WHEN ${UF_FILTER.closed} THEN 1 ELSE 0 END) AS closed, SUM(CASE WHEN ${UF_FILTER.rejected} THEN 1 ELSE 0 END) AS rejected FROM (${UNIT_FORM_AGG}) x;`, p);
+  res.json({ rows, total, counts: { all: c.all_, noform: c.noform, wip: c.wip, closed: c.closed, rejected: c.rejected } });
+}));
+
+/* FORMS dashboard: By Action · By Plot · By Type · By Date · By User */
+r.get('/projects/:id/forms-dashboard', wrap(async (req, res) => {
+  const id = req.params.id;
+  const [[act], [pl], plots, byType, byDate, byUser] = await q(`
+    SELECT SUM(CASE WHEN status_no=0 AND is_archived=0 THEN 1 ELSE 0 END) AS draft, SUM(CASE WHEN status_no>0 AND is_closed=0 THEN 1 ELSE 0 END) AS in_progress,
+           SUM(CASE WHEN CAST(updated_at AS DATE)=CAST(SYSUTCDATETIME() AS DATE) THEN 1 ELSE 0 END) AS today,
+           (SELECT COUNT(*) FROM nv.form_history h JOIN nv.forms f2 ON f2.id=h.form_id WHERE f2.project_id=@id AND (h.action='reject' OR h.state_name LIKE '%Draft%' OR h.state_name LIKE '%Reject%' OR h.state_name LIKE 'Sent%')) AS rejected
+    FROM nv.v_forms WHERE project_id=@id;
+    SELECT COUNT(*) AS units, SUM(CASE WHEN ${UF_FILTER.noform} THEN 1 ELSE 0 END) AS noform, SUM(CASE WHEN ${UF_FILTER.wip} THEN 1 ELSE 0 END) AS wip,
+           SUM(CASE WHEN ${UF_FILTER.closed} THEN 1 ELSE 0 END) AS closed, SUM(CASE WHEN ${UF_FILTER.rejected} THEN 1 ELSE 0 END) AS rejected FROM (${UNIT_FORM_AGG}) x;
+    SELECT id, cluster, plot, CASE WHEN rejected>0 THEN 'rejected' WHEN total=0 THEN 'noform' WHEN (draft+in_progress)>0 THEN 'wip' ELSE 'closed' END AS st
+      FROM (${UNIT_FORM_AGG}) x ORDER BY cluster, rank_no, plot;
+    SELECT TOP 40 template_name, ${BUCKETS.replace(/f\./g, '')} FROM nv.v_forms WHERE project_id=@id GROUP BY template_name ORDER BY COUNT(*) DESC;
+    SELECT FORMAT(created_at,'yyyy-MM') AS month, COUNT(*) AS created, SUM(CASE WHEN is_closed=1 THEN 1 ELSE 0 END) AS closed
+      FROM nv.v_forms WHERE project_id=@id AND created_at IS NOT NULL GROUP BY FORMAT(created_at,'yyyy-MM') ORDER BY month;
+    SELECT TOP 50 ISNULL(owner_company, owner_name) AS name, SUM(CASE WHEN status_no>0 AND is_closed=0 THEN 1 ELSE 0 END) AS in_progress,
+           SUM(CASE WHEN is_closed=1 THEN 1 ELSE 0 END) AS closed, SUM(CASE WHEN status_no<0 THEN 1 ELSE 0 END) AS rejected, COUNT(*) AS total
+      FROM nv.v_forms WHERE project_id=@id AND status_no<>0 GROUP BY ISNULL(owner_company, owner_name) ORDER BY total DESC;`, { id });
+  const grid = {};
+  plots.forEach((u) => { (grid[u.cluster || '-'] = grid[u.cluster || '-'] || []).push(u); });
+  res.json({ act, plot: pl, grid: Object.entries(grid).map(([cluster, units]) => ({ cluster, units })), byType, byDate, byUser });
+}));
+
+r.get('/projects/:id/form-types', wrap(async (req, res) => {
+  res.json(await q(`
+    SELECT t.id, t.name AS type, ${BUCKETS.replace('COUNT(*) AS total', 'COUNT(f.id) AS total')}
+    FROM nv.templates t
+    LEFT JOIN nv.v_forms f ON f.template_id=t.id AND f.project_id=@id AND f.is_archived=0
+    WHERE t.is_active=1 AND (EXISTS (SELECT 1 FROM nv.forms x WHERE x.template_id=t.id AND x.project_id=@id)
+       OR EXISTS (SELECT 1 FROM nv.unit_type_templates utt JOIN nv.unit_types ut ON ut.id=utt.unit_type_id WHERE utt.template_id=t.id AND ut.project_id=@id))
+    GROUP BY t.id, t.name ORDER BY t.name`, { id: req.params.id }));
+}));
+
+r.get('/projects/:id/files', wrap(async (req, res) => {
+  const p = { id: req.params.id, s: `%${req.query.search || ''}%`, ...page(req) };
+  const where = `f.project_id=@id AND fi.name LIKE @s`;
+  const [rows, [{ total }]] = await q(`
+    SELECT fi.id, fi.name, fi.mime, fi.size_bytes, fi.created_at, fi.owner, CASE WHEN fi.local_path IS NULL THEN 0 ELSE 1 END AS is_local,
+           f.id AS form_id, f.name AS form_no, u.name AS unit_name, u.block, u.level
+    FROM nv.files fi JOIN nv.forms f ON fi.form_ref = f.id LEFT JOIN nv.units u ON u.id=f.unit_id
+    WHERE ${where} ORDER BY fi.created_at DESC OFFSET @off ROWS FETCH NEXT @size ROWS ONLY;
+    SELECT COUNT(*) AS total FROM nv.files fi JOIN nv.forms f ON fi.form_ref = f.id WHERE ${where};`, p);
+  res.json({ rows, total });
+}));
+
+r.get('/recycle-bin', wrap(async (req, res) => {
+  const project = req.query.project || '';
+  res.json(await q(`
+    SELECT 'Forms' AS objects, COUNT(*) AS count, MAX(f.updated_at) AS latest
+    FROM nv.forms f WHERE f.is_deleted=1 AND f.updated_at >= DATEADD(day,-7,SYSUTCDATETIME()) AND (@p='' OR f.project_id=@p)
+    HAVING COUNT(*) > 0`, { p: project }));
+}));
+r.get('/recycle-bin/items', wrap(async (req, res) => {
+  const project = req.query.project || '';
+  res.json(await q(`SELECT id, form_no, template_name, unit_name, updated_at FROM nv.v_forms v
+    WHERE 1=0`, { p: project }).then(async () => q(`
+    SELECT f.id, f.name AS form_no, t.name AS template_name, u.name AS unit_name, f.updated_at
+    FROM nv.forms f LEFT JOIN nv.templates t ON t.id=f.template_id LEFT JOIN nv.units u ON u.id=f.unit_id
+    WHERE f.is_deleted=1 AND f.updated_at >= DATEADD(day,-7,SYSUTCDATETIME()) AND (@p='' OR f.project_id=@p)
+    ORDER BY f.updated_at DESC`, { p: project })));
+}));
+
+export default r;

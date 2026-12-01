@@ -127,7 +127,7 @@ r.get('/my-actions', wrap(async (req, res) => {
 /* ---------- list ---------- */
 r.get('/forms', wrap(async (req, res) => {
   const { project = '', template = '', group = '', state = '', search = '', company = '',
-          from = '', to = '', page = 1, size = 50 } = req.query;
+          from = '', to = '', page = 1, size = 50, archived = '0', sort = '' } = req.query;
   const p = { project, template, group, search: `%${search}%`, company, from: from || null, to: to || null,
               off: (Number(page) - 1) * Number(size), size: Math.min(500, Number(size)) };
   const stateSql = {
@@ -138,12 +138,17 @@ r.get('/forms', wrap(async (req, res) => {
                  AND (@group='' OR template_group=@group) AND (@company='' OR owner_company=@company)
                  AND (@from IS NULL OR created_at >= @from) AND (@to IS NULL OR created_at < DATEADD(day,1,@to))
                  AND (form_no LIKE @search OR template_name LIKE @search OR unit_name LIKE @search
-                      OR block LIKE @search OR owner_company LIKE @search OR owner_name LIKE @search) ${stateSql}`;
+                      OR block LIKE @search OR owner_company LIKE @search OR owner_name LIKE @search) ${stateSql}
+                 AND is_archived = ${archived === '1' ? 1 : 0}`;
+  const order = { name: 'form_no', cluster: 'block', floor: 'level', plot: 'unit_name', template: 'template_name', status: 'status_name', created: 'created_at', submitted: 'updated_at' };
+  const [sc, sd] = String(sort).split(':');
+  const orderBy = order[sc] ? `${order[sc]} ${sd === 'desc' ? 'DESC' : 'ASC'}` : 'created_at DESC';
   const [rows, [{ total }]] = await q(`
     SELECT id, form_no, project_id, project_name, template_id, template_name, template_group, unit_id, unit_name,
-           block, level, status_no, status_name, next_action, is_closed, owner_name, owner_company, created_at, updated_at
+           block, level, status_no, status_name, next_action, is_closed, owner_name, owner_company, created_at, updated_at,
+           (SELECT MIN(h.acted_at) FROM nv.form_history h WHERE h.form_id = v_forms.id AND (h.action IS NULL OR h.action='submit')) AS submitted_at
     FROM nv.v_forms WHERE ${where}
-    ORDER BY created_at DESC OFFSET @off ROWS FETCH NEXT @size ROWS ONLY;
+    ORDER BY ${orderBy} OFFSET @off ROWS FETCH NEXT @size ROWS ONLY;
     SELECT COUNT(*) AS total FROM nv.v_forms WHERE ${where};`, p);
   res.json({ rows, total });
 }));
@@ -171,7 +176,7 @@ r.get('/forms/:id', wrap(async (req, res) => {
     SELECT id, name, mime, size_bytes, created_at,
            CASE WHEN CHARINDEX(':', linked_id) > 0 THEN SUBSTRING(linked_id, CHARINDEX(':', linked_id) + 1, 20) END AS field,
            CASE WHEN local_path IS NULL THEN 0 ELSE 1 END AS is_local
-    FROM nv.files WHERE linked_id=@id OR linked_id LIKE @id + ':%' ORDER BY created_at;`, { id, tpl: form.template_id });
+    FROM nv.files WHERE form_ref=@id ORDER BY created_at;`, { id, tpl: form.template_id });
   form.current_state_id = await currentStateId(form);
   const permission = await canAct(form, req.user);
   const approvers = await currentApprovers(form);
@@ -285,6 +290,8 @@ r.put('/forms/:id/values', requireRole('contractor'), wrap(async (req, res) => {
   const merged = { ...(JSON.parse(form.values_json || '{}')) };
   for (const [k, v] of Object.entries(incoming)) {
     if (!allowed.has(k)) continue;
+    const old = merged[k];
+    if (String(old ?? '') !== String(v ?? '')) await audit(req, 'form.field', 'form', form.id, { field: k, old: old ?? null, new: v ?? null });
     merged[k] = v;
     await q(`MERGE nv.form_values AS t USING (SELECT @id AS form_id, @k AS field_name) s
              ON t.form_id=s.form_id AND t.field_name=s.field_name
@@ -294,7 +301,7 @@ r.put('/forms/:id/values', requireRole('contractor'), wrap(async (req, res) => {
   }
   await q('UPDATE nv.forms SET values_json=@j, updated_at=SYSUTCDATETIME() WHERE id=@id',
     { id: form.id, j: JSON.stringify(merged) });
-  await audit(req, 'form.save', 'form', form.id, Object.keys(incoming));
+
   res.json({ ok: true });
 }));
 
@@ -341,6 +348,39 @@ r.post('/forms/:id/advance', requireRole('contractor'), wrap(async (req, res) =>
   await addHistory(form, req, next.status_no, next.name, form.status_no <= 0 ? 'submit' : 'approve');
   await audit(req, 'form.advance', 'form', form.id, { from: form.status_no, to: next.status_no });
   res.json({ ok: true, status_no: next.status_no, status_name: next.name });
+}));
+
+/* Logs tab: field changes (Date, Username, Field, Old Value, New Value) */
+r.get('/forms/:id/logs', wrap(async (req, res) => {
+  const rows = await q(`SELECT a.id, a.created_at, u.name AS username, a.detail FROM nv.audit_log a LEFT JOIN nv.app_users u ON u.id=a.app_user_id
+                        WHERE a.entity='form' AND a.entity_id=@id AND a.action='form.field' ORDER BY a.id DESC`, { id: req.params.id });
+  const labels = Object.fromEntries((await q(`SELECT tf.name, tf.label FROM nv.template_fields tf JOIN nv.forms f ON f.template_id=tf.template_id WHERE f.id=@id`, { id: req.params.id })).map((x) => [x.name, x.label]));
+  res.json(rows.map((r) => { const d = JSON.parse(r.detail || '{}'); return { id: r.id, created_at: r.created_at, username: r.username, field: labels[d.field] || d.field, old_value: d.old, new_value: d.new }; }));
+}));
+
+/* duplicate: new draft of the same checklist on the same unit, with the same answers */
+r.post('/forms/:id/duplicate', requireRole('contractor'), wrap(async (req, res) => {
+  const src = await loadForm(req.params.id);
+  const [tpl] = await q('SELECT * FROM nv.templates WHERE id=@id', { id: src.template_id });
+  const [{ counter }] = await q('UPDATE nv.templates SET counter = counter + 1 OUTPUT inserted.counter WHERE id=@id', { id: tpl.id });
+  const formNo = `${tpl.prefix || 'F'}-${String(counter).padStart(4, '0')}`;
+  const id = crypto.randomBytes(15).toString('hex').toUpperCase();
+  await q(`INSERT INTO nv.forms(id, project_id, template_id, unit_id, linked_table, name, status_no, created_at, updated_at, owner_name,
+                                owner_company_id, counter, values_json, source)
+           SELECT @id, project_id, template_id, unit_id, linked_table, @no, 0, SYSUTCDATETIME(), SYSUTCDATETIME(), @owner, @company, @counter, values_json, 'app'
+           FROM nv.forms WHERE id=@src`,
+    { id, src: src.id, no: formNo, owner: req.user.name, company: req.user.company_id || null, counter: String(counter) });
+  await q('INSERT INTO nv.form_values(form_id, field_name, value) SELECT @id, field_name, value FROM nv.form_values WHERE form_id=@src', { id, src: src.id });
+  await audit(req, 'form.duplicate', 'form', id, { from: src.id });
+  res.status(201).json({ id, form_no: formNo });
+}));
+
+/* ⋮ Assign users in charge */
+r.put('/forms/:id/meta', requireRole('engineer'), wrap(async (req, res) => {
+  const { users_in_charge } = req.body || {};
+  await q('UPDATE nv.forms SET users_in_charge=@u, updated_at=SYSUTCDATETIME() WHERE id=@id', { id: req.params.id, u: users_in_charge ?? null });
+  await audit(req, 'form.meta', 'form', req.params.id, { users_in_charge });
+  res.json({ ok: true });
 }));
 
 // reject: send back to draft so the contractor can correct and resubmit

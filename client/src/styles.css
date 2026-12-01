@@ -209,3 +209,89 @@ a.chip:hover { text-decoration: none; background: #eef1f6; }
 .badge { margin-left: auto; background: #fff; color: var(--accent); font-size: 11px; font-weight: 700; border-radius: 10px; padding: 1px 7px; }
 .nav-item.active .badge { background: #fff; }
 .card.your-turn { border-color: #f1c4c4; background: #fff8f8; }
+
+/* =====================================================================
+   Novade-style placement (our colours): top bar, blue tab bar, grouped left pane
+   ===================================================================== */
+.nv-shell { display: grid; grid-template-columns: 250px 1fr; grid-template-rows: 56px 1fr; height: 100vh; overflow: hidden; }
+.nv-shell.collapsed { grid-template-columns: 56px 1fr; }
+.nv-header { grid-column: 1 / -1; display: grid; grid-template-columns: 250px auto 1fr auto; align-items: center; background: var(--side); color: #fff; padding: 0 12px 0 6px; gap: 10px; z-index: 5; }
+.nv-shell.collapsed .nv-header { grid-template-columns: 250px auto 1fr auto; }
+.nv-brand { display: flex; align-items: center; gap: 8px; }
+.brand-mark.sm { width: 26px; height: 26px; font-size: 12px; border-radius: 6px; }
+.nv-brand .brand-name { color: #fff; font-weight: 700; cursor: pointer; }
+.nv-toolbar { display: flex; gap: 4px; align-items: center; }
+.tb-btn { background: transparent; border: 0; color: #dfe5f0; width: 38px; height: 38px; border-radius: 8px; cursor: pointer; font-size: 18px; display: grid; place-items: center; }
+.tb-btn:hover { background: var(--side-2); color: #fff; }
+.tb-btn.on { background: var(--accent); color: #fff; }
+.avatar-btn { background: #2a3858; font-size: 14px; font-weight: 700; border-radius: 50%; width: 34px; height: 34px; }
+.nv-search { justify-self: center; width: min(420px, 100%); display: flex; align-items: center; gap: 8px; background: var(--side-2); border: 1px solid #2a3858; border-radius: 22px; padding: 0 14px; height: 38px; }
+.nv-search input { background: transparent; border: 0; color: #fff; flex: 1; outline: none; padding: 0; }
+.nv-search input::placeholder { color: #8592ab; }
+.nv-right { display: flex; gap: 6px; }
+.nv-left { background: var(--side); color: #c9d2e3; overflow-y: auto; padding: 8px 8px 50px; position: relative; border-top: 1px solid #22304d; }
+.nv-group { font-size: 11px; letter-spacing: .7px; color: #6d7a93; margin: 14px 10px 6px; padding-top: 10px; border-top: 1px solid #22304d; }
+.nv-group:first-child { border-top: 0; padding-top: 0; margin-top: 6px; }
+.nv-sep { border-top: 1px solid #22304d; margin: 10px 6px; }
+.nv-left .nav-item { padding: 8px 10px; font-size: 13.5px; }
+.nav-label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nav-badge { font-size: 11px; color: #c9d2e3; margin-left: auto; }
+.nav-item.active .nav-badge { color: #fff; }
+.alert-item .nav-label { background: var(--red); color: #fff; font-size: 11px; padding: 2px 6px; border-radius: 4px; flex: 0 1 auto; }
+.nv-collapse { position: fixed; bottom: 14px; left: 14px; width: 30px; height: 30px; border-radius: 50%; border: 0; background: var(--side-2); color: #fff; cursor: pointer; }
+.nv-shell.collapsed .nv-left .nav-label, .nv-shell.collapsed .nv-group, .nv-shell.collapsed .nav-badge { display: none; }
+.nv-main { overflow: auto; background: var(--bg); display: flex; flex-direction: column; }
+.nv-tabbar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 8px 14px; background: linear-gradient(90deg, #1d3f7a, #2c5aa8); position: sticky; top: 0; z-index: 3; }
+.nv-tab { border: 0; background: transparent; color: #e6edf9; padding: 6px 12px; border-radius: 16px; cursor: pointer; font: inherit; font-size: 12.5px; font-weight: 600; }
+.nv-tab:hover { background: rgba(255,255,255,.12); }
+.nv-tab.on { background: #fff; color: #1d3f7a; }
+.nv-content { padding: 18px 24px 48px; }
+.popover { position: fixed; z-index: 60; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 30px rgba(17,26,43,.18); min-width: 220px; padding: 6px; display: flex; flex-direction: column; }
+.popover-head { font-size: 11px; color: var(--muted); padding: 6px 10px; text-transform: uppercase; letter-spacing: .5px; }
+.popover-item { text-align: left; border: 0; background: transparent; padding: 9px 10px; border-radius: 6px; cursor: pointer; font: inherit; color: var(--ink); display: flex; gap: 10px; align-items: center; }
+.popover-item:hover { background: #f2f4f8; }
+.pi { width: 18px; text-align: center; }
+
+/* Novade page heading: small project caption, title, pager line */
+.nv-cap { font-size: 12px; text-transform: uppercase; color: var(--muted); letter-spacing: .4px; }
+.nv-title { font-size: 22px; font-weight: 650; margin: 2px 0 10px; }
+.nv-pager { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin: 6px 0 10px; font-size: 12.5px; }
+.nv-pager .count { margin-right: 10px; color: var(--muted); }
+.nv-pager button { border: 0; background: transparent; padding: 3px 7px; border-radius: 5px; cursor: pointer; color: var(--ink-2); font: inherit; }
+.nv-pager button.on { background: var(--ink); color: #fff; }
+.nv-table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.nv-table th { background: #eef1f6; text-align: left; font-size: 12px; font-weight: 650; color: var(--ink-2); padding: 9px 10px; white-space: nowrap; cursor: pointer; user-select: none; }
+.nv-table td { padding: 8px 10px; border-top: 1px solid #f0f2f5; font-size: 13px; vertical-align: top; }
+.nv-table tbody tr { cursor: pointer; }
+.nv-table tbody tr:hover { background: #f7f9fc; }
+.nv-table td.r, .nv-table th.r { text-align: right; }
+.nv-table tfoot td { background: #f6f8fb; font-weight: 650; }
+.nv-empty { padding: 30px; text-align: center; color: var(--muted); background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+.nv-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.nv-card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+.nv-card h2 { font-size: 20px; font-weight: 600; margin: 0 0 12px; }
+.ar-label { font-size: 12px; font-weight: 700; letter-spacing: .4px; margin: 6px 0; }
+.ar-row { display: flex; gap: 28px; flex-wrap: wrap; margin-bottom: 14px; }
+.ar-row div { text-align: center; font-size: 11px; color: var(--muted); text-transform: uppercase; cursor: pointer; }
+.ar-row b { display: block; font-size: 22px; color: var(--amber); }
+.ar-row b.zero { color: var(--green); }
+.expand-link { font-size: 12px; color: var(--blue); cursor: pointer; }
+.filter-panel { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 14px; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.filter-panel label { font-size: 12px; }
+.filter-actions { grid-column: 1 / -1; display: flex; gap: 8px; justify-content: flex-end; }
+.kv-filter { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+.kv-filter label { flex-direction: column; font-size: 11.5px; min-width: 160px; }
+.big-total { font-size: 12px; text-transform: uppercase; color: var(--muted); }
+.big-total b { display: block; font-size: 28px; color: var(--ink); }
+@media print { .nv-header, .nv-left, .nv-tabbar { display: none !important; } .nv-shell { display: block; height: auto; } .nv-main { overflow: visible; } }
+.action-bar { position: sticky; bottom: 0; display: flex; gap: 8px; justify-content: flex-end; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin-top: 10px; box-shadow: 0 -4px 14px rgba(17,26,43,.06); }
+.proj-tiles { display: flex; gap: 14px; flex-wrap: wrap; }
+.proj-tile { width: 300px; cursor: pointer; }
+.proj-img { height: 180px; border-radius: 10px; background: linear-gradient(135deg, #1d3f7a, #c8102e); display: grid; place-items: center; overflow: hidden; position: relative; }
+.proj-img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.proj-img span { color: #fff; font-size: 34px; font-weight: 800; letter-spacing: 2px; }
+.proj-name { background: var(--side); color: #fff; text-align: center; font-size: 12.5px; padding: 6px; border-radius: 0 0 8px 8px; margin-top: -6px; position: relative; }
+.proj-tile:hover .proj-img { filter: brightness(1.08); }
+
+.plot-grid { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.plot-grid span { font-size: 11px; color: #fff; padding: 3px 6px; border-radius: 4px; cursor: pointer; min-width: 38px; text-align: center; }

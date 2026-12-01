@@ -10,6 +10,8 @@ import projectRoutes from './routes/projects.js';
 import formRoutes from './routes/forms.js';
 import libraryRoutes from './routes/library.js';
 import adminRoutes from './routes/admin.js';
+import novadeRoutes from './routes/novade.js';
+import { q } from './db.js';
 
 const app = express();
 app.use(cors());
@@ -17,9 +19,19 @@ app.use(express.json({ limit: '10mb' }));   // signatures are base64 PNGs
 
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
 app.use('/api/auth', authRoutes);
+// project cover image for the Projects screen (no sign-in needed for this image only)
+app.get('/api/public/project-cover/:pid', async (req, res) => {
+  try {
+    const [f] = await q(`SELECT fi.local_path, fi.mime FROM nv.projects p JOIN nv.files fi ON fi.id = p.cover_file_id
+                         WHERE p.id=@pid AND fi.local_path IS NOT NULL`, { pid: req.params.pid });
+    if (!f || !fs.existsSync(f.local_path)) return res.status(404).end();
+    res.type(f.mime || 'image/jpeg').sendFile(f.local_path);
+  } catch { res.status(404).end(); }
+});
 app.use('/api', requireAuth, projectRoutes);
 app.use('/api', requireAuth, formRoutes);
 app.use('/api', requireAuth, libraryRoutes);
+app.use('/api', requireAuth, novadeRoutes);
 app.use('/api/admin', requireAuth, adminRoutes);
 
 // serve the built React app (client/dist) from the same port in production

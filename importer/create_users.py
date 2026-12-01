@@ -36,6 +36,7 @@ def main():
     conn = pymssql.connect(server=a.server, port=a.port, user=a.user, password=a.password,
                            database=a.database, charset="UTF-8")
     cur = conn.cursor(as_dict=True)
+    cur.execute("SET QUOTED_IDENTIFIER ON; SET ANSI_NULLS ON; SET ANSI_PADDING ON; SET ANSI_WARNINGS ON; SET ARITHABORT ON; SET CONCAT_NULL_YIELDS_NULL ON; SET NUMERIC_ROUNDABORT OFF;")
     cur.execute("""
         SELECT u.id, p.name, LOWER(LTRIM(RTRIM(p.email))) AS email,
                p.id AS person_id, p.type AS person_type, c.id AS company_id

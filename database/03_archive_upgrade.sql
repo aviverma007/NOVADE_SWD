@@ -1,6 +1,8 @@
 /* NOVADE_SWD - upgrade for archived Novade data (defects, cases, archived forms, signatures on disk).
    Safe to run on an existing database: only adds what is missing, never drops data.
    Run once in SSMS after 01_schema.sql / 02_views.sql (new installs get it from 01_schema.sql too). */
+SET QUOTED_IDENTIFIER ON;
+SET ANSI_NULLS ON;
 USE NOVADE_SWD;
 GO
 
@@ -98,4 +100,12 @@ LEFT JOIN nv.companies c       ON c.id = f.owner_company_id
 OUTER APPLY (SELECT TOP 1 ws.name, ws.next_action FROM nv.workflow_states ws
              WHERE ws.template_id = f.template_id AND ws.status_no = f.status_no) s
 WHERE f.is_deleted = 0;
+GO
+
+/* fast photo -> form link (linked_id is "<formId>:<field>") */
+IF COL_LENGTH('nv.files', 'form_ref') IS NULL
+    ALTER TABLE nv.files ADD form_ref AS CAST(LEFT(linked_id, CHARINDEX(':', ISNULL(linked_id,'') + ':') - 1) AS NVARCHAR(60)) PERSISTED;
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_files_form_ref')
+    CREATE INDEX IX_files_form_ref ON nv.files(form_ref) INCLUDE (name, mime, created_at, local_path, size_bytes, owner);
 GO
