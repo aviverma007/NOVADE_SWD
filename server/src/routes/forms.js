@@ -142,6 +142,7 @@ r.get('/forms', wrap(async (req, res) => {
                       OR block LIKE @search OR owner_company LIKE @search OR owner_name LIKE @search) ${stateSql}
                  AND is_archived = ${archived === '1' ? 1 : 0}`;
   const order = { name: 'form_no', cluster: 'block', floor: 'level', plot: 'unit_name', template: 'template_name', status: 'status_name', created: 'created_at', submitted: 'updated_at' };
+  if (req.query.ids === '1') return res.json((await q(`SELECT TOP 20000 id FROM nv.v_forms WHERE ${where} ORDER BY created_at DESC`, p)).map((x) => x.id));
   const [sc, sd] = String(sort).split(':');
   const orderBy = order[sc] ? `${order[sc]} ${sd === 'desc' ? 'DESC' : 'ASC'}` : 'created_at DESC';
   const [rows, [{ total }]] = await q(`
@@ -395,6 +396,56 @@ r.post('/forms/:id/advance', requireRole('contractor'), wrap(async (req, res) =>
   if (!after.is_closed && after.next_action) await notifyForm(after, await stepEmails(after, next.status_no), after.next_action, `${req.user.name} moved this form to "${next.name}". It is waiting for: ${after.next_action}.`);
   else if (after.is_closed) await notifyForm(after, await initiatorEmails(after), 'Form closed', `${req.user.name} completed the last step of this form.`);
   res.json({ ok: true, status_no: next.status_no, status_name: next.name });
+}));
+
+
+/* Export Excel (LibNovadeExcelUtils.getTemplateFormsRows): one sheet per template, one row per form —
+   Form ID · zones · Type · Status · Archived · Creator · Creation Date · every field · "<step> by / date" per workflow step */
+const fmtVal = (f, v) => {
+  if (v === undefined || v === null || v === '') return '';
+  if (['date', 'datetime', 'time'].includes(f.field_type) && /^\d{9,}$/.test(String(v))) {
+    const d = new Date(Number(v)); return f.field_type === 'date' ? d.toLocaleDateString('en-GB') : d.toLocaleString('en-GB');
+  }
+  if (['toggle', 'checkbox'].includes(f.field_type)) return { 1: 'Yes', 0: 'No', 2: 'N/A' }[String(v)] ?? v;
+  if (f.select_options && /select|combo|radio/i.test(f.field_type || '')) {
+    const m = Object.fromEntries(String(f.select_options).split('|').map((o) => { const i = o.indexOf(':'); return i > 0 ? [o.slice(0, i), o.slice(i + 1)] : [o, o]; }));
+    return String(v).split('|').map((x) => m[x] ?? x).join(', ');
+  }
+  return v;
+};
+r.post('/forms/export', wrap(async (req, res) => {
+  const ids = [...new Set((req.body?.ids || []).map(String))].slice(0, 20000);
+  if (!ids.length) throw httpErr(400, 'No form to export');
+  const J = JSON.stringify(ids);
+  const [forms, values, hist] = await q(`
+    SELECT v.id, v.form_no, v.project_id, v.template_id, v.template_name, v.block, v.level, v.unit_name, v.status_name, v.is_archived, v.owner_name, v.owner_company, v.created_at
+      FROM nv.v_forms v WHERE v.id IN (SELECT value FROM OPENJSON(@ids));
+    SELECT form_id, field_name, value FROM nv.form_values WHERE form_id IN (SELECT value FROM OPENJSON(@ids));
+    SELECT form_id, status_no, state_name, staff, acted_at FROM nv.form_history WHERE form_id IN (SELECT value FROM OPENJSON(@ids)) ORDER BY seq;`, { ids: J });
+  const tplIds = [...new Set(forms.map((f) => f.template_id))];
+  const [fields, states] = await q(`
+    SELECT template_id, name, label, field_type, select_options FROM nv.template_fields WHERE template_id IN (SELECT value FROM OPENJSON(@t))
+      AND field_type NOT IN ('header','Header','label','button') ORDER BY template_id, rank_no;
+    SELECT template_id, status_no, name FROM nv.workflow_states WHERE template_id IN (SELECT value FROM OPENJSON(@t)) AND status_no > 0 ORDER BY template_id, status_no;`, { t: JSON.stringify(tplIds) });
+  const [proj] = forms.length ? await q('SELECT options_json FROM nv.projects WHERE id=@p', { p: forms[0].project_id }) : [];
+  let o = {}; try { o = JSON.parse(proj?.options_json || '{}'); } catch { /* ignore */ }
+  const z1 = o.zone1 || 'Block'; const z2 = o.zone2 || 'Level'; const z3 = o.zone3 || 'Unit';
+  const valMap = {}; values.forEach((x) => { (valMap[x.form_id] = valMap[x.form_id] || {})[x.field_name] = x.value; });
+  const histMap = {}; hist.forEach((h) => { (histMap[h.form_id] = histMap[h.form_id] || {})[h.status_no] = h; });
+  const sheets = tplIds.map((t) => {
+    const tf = fields.filter((f) => f.template_id === t); const ts = states.filter((s) => s.template_id === t);
+    const list = forms.filter((f) => f.template_id === t).sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    const header = ['Form ID', z1, z2, z3, 'Type', 'Status', 'Archived', 'Creator', 'Creation Date', ...tf.map((f) => f.label || f.name),
+      ...ts.flatMap((s) => [`${s.name} by`, `${s.name} date`])];
+    const rows = list.map((f) => {
+      const v = valMap[f.id] || {}; const h = histMap[f.id] || {};
+      return [f.form_no, f.block || '', f.level || '', f.unit_name || '', (f.template_name || '').trim(), f.status_name, f.is_archived ? 'Y' : 'N',
+        f.owner_company || f.owner_name || '', f.created_at ? new Date(f.created_at).toLocaleString('en-GB') : '', ...tf.map((x) => fmtVal(x, v[x.name])),
+        ...ts.flatMap((s) => (h[s.status_no] ? [h[s.status_no].staff || '', h[s.status_no].acted_at ? new Date(h[s.status_no].acted_at).toLocaleString('en-GB') : ''] : ['', '']))];
+    });
+    return { name: (list[0]?.template_name || 'Forms').trim(), rows: [header, ...rows] };
+  });
+  res.json({ sheets });
 }));
 
 /* Logs tab: field changes (Date, Username, Field, Old Value, New Value) */

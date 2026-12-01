@@ -297,7 +297,10 @@ function NvListScreen({ endpoint, defaultTab, columns, rowLink, toolbar, title, 
       onChange: (v) => set({ ...v, page: '' }),
       fields: (toolbar?.filters || [{ key: 'ut', label: 'Type', options: [{ value: 'units', label: 'Units' }, { value: 'common', label: 'Common Areas' }] }]),
     },
-    onExport: () => exportCsv(`${pid}_${endpoint}_${tab}`, cols.filter((c) => typeof c.label === 'string'), data?.rows || []),
+    onExport: [{ header: true, label: 'Export' },
+      { label: 'Export Excel', icon: '▦', onClick: () => exportCsv(`${pid}_${endpoint}_${tab}`, cols.filter((c) => typeof c.label === 'string'), data?.rows || []) },
+      { label: 'Export PDF', icon: '🖶', onClick: () => window.print() },
+      ...(act.exportMore || [])],
     search: { value: search, onChange: (v) => { setSearch(v); set({ page: '' }); } },
     tabs: (data?.tabs || []).map((x) => ({ key: x.key, label: x.label })), tab, onTab: (k) => { setSel([]); setSp({ tab: k }); },
   }, [pid, tab, data, sp.toString(), search, sel]);
@@ -386,7 +389,10 @@ function caseActions(ctx) {
     if (!sel.length) { setMsg({ error: true, text: 'Please select at least one item from the list' }); return; }
     try { const r = await postConfirm(`/projects/${pid}/cases/archive`, { ids: sel }); if (r) { setSel([]); setMsg({ text: `${r.archived} cases archived` }); refresh(); } } catch (e) { setMsg({ error: true, text: e.message }); } } });
   if (role === 'admin') more.push(...targetDateItems(ctx, 'cases'));
-  return { more };
+  const exportMore = [{ label: 'Export Logs', icon: '▦', onClick: async () => {
+    try { const r = await api(`/projects/${pid}/case-logs${sel.length ? '' : ''}`, { method: 'POST', body: { ids: sel } }); await downloadXlsx(`${pid}_cases_logs`, [{ name: 'Logs', rows: r.rows }]); }
+    catch (e) { setMsg({ error: true, text: e.message }); } } }];
+  return { more, exportMore };
 }
 function AssignPane({ pid, ids, onClose, onDone }) {
   const { data } = useApi(`/projects/${pid}/assignee-options`, [pid]);
@@ -507,7 +513,11 @@ export function FormsStatus() {
     { key: 'created', label: 'Date Created', render: (r) => d8(r.created_at), csv: (r) => d8(r.created_at) }, { key: 'submitted', label: 'Date Submitted', render: (r) => d8(r.submitted_at), csv: (r) => d8(r.submitted_at) }];
   const c = counts.data || {};
   usePageChrome({ onFilter: () => setShowFilter((s) => !s), filterActive: showFilter || !!(flt.template || flt.company || flt.from || flt.to),
-    onAdd: templateMenu(nav, pid, tpls.data), onExport: () => exportCsv('forms', cols, data?.rows || []),
+    onAdd: templateMenu(nav, pid, tpls.data), onExport: [{ header: true, label: 'Export' },
+      { label: 'Export Excel (list)', icon: '▦', onClick: () => exportCsv('forms', cols, data?.rows || []) },
+      { label: 'Export Excel (all fields, one sheet per type)', icon: '▦', onClick: async () => {
+        const ids = await api(`/forms${qs({ project: pid, state, search: ds, archived: archived ? 1 : '', ...flt, ids: 1 })}`);
+        const r = await api('/forms/export', { method: 'POST', body: { ids } }); await downloadXlsx(`${pid}_forms`, r.sheets); } }],
     search: { value: search, onChange: (v) => { setSearch(v); setPg(1); }, placeholder: 'Search forms' },
     tabs: ST_TABS.map(([k, l, ck]) => ({ key: k, label: c.all != null ? `${l} (${c[ck]})` : l })), tab: archived ? null : state,
     onTab: (k) => { setPg(1); setSp(k ? { state: k } : {}); } }, [state, c, data, search, showFilter, flt, tpls.data, archived]);

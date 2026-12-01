@@ -1050,6 +1050,23 @@ r.post('/projects/:pid/target-dates', wrap(async (req, res) => {
   res.json({ ok: true, updated: n });
 }));
 
+/* exportCasesLogs: every change on the project's cases and their defects */
+r.post('/projects/:pid/case-logs', wrap(async (req, res) => {
+  const p = await projectInfo(req.params.pid);
+  const ids = req.body?.ids || [];
+  const rows = await q(`SELECT l.created_at, l.owner, l.linked_table, l.col, l.old_value, l.new_value, c.name AS case_name, d.number, d.location
+    FROM nv.quality_logs l
+    LEFT JOIN nv.cases c ON (l.linked_table='novadetrack.cases' AND c.id=l.linked_id)
+    LEFT JOIN nv.defects d ON (l.linked_table='novadetrack.defects' AND d.id=l.linked_id)
+    LEFT JOIN nv.cases c2 ON c2.id=d.case_id
+    WHERE l.project_id=@pid AND (@all=1 OR c.id IN (SELECT value FROM OPENJSON(@ids)) OR c2.id IN (SELECT value FROM OPENJSON(@ids)))
+    ORDER BY l.created_at DESC`, { pid: p.id, ids: JSON.stringify(ids), all: ids.length ? 0 : 1 });
+  const v = (col, x) => (col === 'status' ? STATUS_LABEL[x] || x : /date$/.test(col) && Number(x) ? new Date(Number(x)).toLocaleString('en-GB') : x);
+  res.json({ rows: [['Date', 'Owner', 'Record', 'Case / Defect', 'Field', 'New', 'Old'],
+    ...rows.map((x) => [new Date(x.created_at).toLocaleString('en-GB'), x.owner, x.linked_table === CASES ? 'Case' : 'Defect',
+      x.linked_table === CASES ? x.case_name || '' : [x.number, x.location].filter(Boolean).join(' '), x.col, v(x.col, x.new_value), v(x.col, x.old_value)])] });
+}));
+
 /* Archive: final-stage defects / cases go to the archive (units keep the archived counters like Novade) */
 async function archive(p, cases, defects) {
   const byUnit = {};

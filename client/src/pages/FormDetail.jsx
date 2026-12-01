@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import { usePageChrome } from '../chrome.jsx';
-import NvTable, { d8t, exportCsv } from '../components/NvTable.jsx';
+import NvTable, { d8t } from '../components/NvTable.jsx';
+import { downloadXlsx } from '../components/excel.js';
 import { useApi } from '../hooks.js';
 import { api, can, fmtDate, session } from '../api.js';
 import { PageHead, Loading, ErrorBox, StatusPill } from '../components/ui.jsx';
@@ -191,15 +192,22 @@ export default function FormDetail() {
 
   const nav = useNavigate();
   const [sp, setSp] = useSearchParams();
-  const tab = sp.get('tab') || 'form';
+  const pr = sp.get('print');
+  const tab = pr ? 'form' : (sp.get('tab') || 'form');
   const [closedSecs, setClosedSecs] = useState({});
   const logs = useApi(tab === 'logs' ? `/forms/${id}/logs` : null, [tab, id]);
   const duplicate = async () => {
     try { const r = await api(`/forms/${id}/duplicate`, { method: 'POST' }); nav(`/forms/${r.id}`); }
     catch (e) { setMsg({ type: 'error', text: e.message }); }
   };
-  const csvExport = () => exportCsv(`${form?.form_no || 'form'}`, [{ key: 'label', label: 'Field' }, { key: 'value', label: 'Value' }],
-    (data?.fields || []).filter((f) => !['header', 'Header', 'button'].includes(f.field_type)).map((f) => ({ label: f.label, value: vals[f.name] ?? '' })));
+  const xlsxExport = async () => {
+    try { const r = await api('/forms/export', { method: 'POST', body: { ids: [id] } }); await downloadXlsx(form?.form_no || 'form', r.sheets); }
+    catch (e) { setMsg({ type: 'error', text: e.message }); }
+  };
+  const printAs = (kind) => {
+    setSp({ print: kind });
+    setTimeout(() => { window.print(); setTimeout(() => setSp({}), 500); }, kind === 'att' ? 2500 : 600);
+  };
   const assignUsers = async () => {
     const v = window.prompt('Users in charge (names, separated by |)', form?.users_in_charge || '');
     if (v == null) return;
@@ -213,7 +221,10 @@ export default function FormDetail() {
     tabs: [{ key: 'form', label: 'Form' }, { key: 'files', label: `Files${data?.files?.filter((x) => !x.field).length ? ` (${data.files.filter((x) => !x.field).length})` : ''}` }, { key: 'drawing', label: 'Drawing' }, { key: 'history', label: 'History' }, { key: 'logs', label: 'Logs' }],
     tab, onTab: (t) => setSp(t === 'form' ? {} : { tab: t }),
     onEdit: data?.permission?.allowed && form && !form.is_closed && !form.is_frozen ? () => setSp({ edit: '1' }) : null,
-    onExport: [{ header: true, label: 'Export' }, { label: 'PDF', icon: '🖶', onClick: () => { setSp({}); setTimeout(() => window.print(), 300); } }, { label: 'Excel (CSV)', icon: '⇩', onClick: csvExport }],
+    onExport: [{ header: true, label: 'Export' },
+      { label: 'Export Excel', icon: '▦', onClick: xlsxExport },
+      { label: 'Export PDF', icon: '🖶', onClick: () => printAs('pdf') },
+      { label: 'Export PDF with attachments', icon: '🖶', onClick: () => printAs('att') }],
     extra: can(role, 'contractor') ? [{ icon: '⧉', title: 'Duplicate', onClick: duplicate }] : [],
     more: [
       ...(data?.permission?.allowed && form && form.status_no > 0 && !form.is_closed ? [{ label: 'Send to Draft state', icon: '↩', onClick: () => setMode('reject') }] : []),
@@ -358,7 +369,7 @@ export default function FormDetail() {
         ))}
       </>}
 
-      {tab === 'files' && (() => {
+      {(tab === 'files' || pr === 'att') && (() => {
         // Novade getFilesByFormStatusMap: form-level files grouped by the step they were uploaded in
         const own = data.files.filter((x) => !x.field);
         const steps = [...data.history].sort((a, b) => new Date(a.acted_at) - new Date(b.acted_at));
@@ -371,12 +382,14 @@ export default function FormDetail() {
             <tbody>{list.map((x) => (
               <tr key={x.id} onClick={() => (x.is_local ? api(`/files/${x.id}`, { raw: true }).then((r) => r.blob()).then((b) => window.open(URL.createObjectURL(b), '_blank')) : window.open(`${data.novadeFileUrl}${x.id}`, '_blank'))}>
                 <td>{x.name}</td><td>{x.owner || ''}</td><td>{d8t(x.created_at)}</td></tr>))}</tbody>
-          </table>));
+          </table>)).concat(pr === 'att' ? [<div key="imgs" className="photo-grid" style={{ marginTop: 10 }}>{data.files.filter((x) => x.is_local && /^image\//.test(x.mime || 'image/')).map((x) => (
+            <div key={x.id} className="photo-cell"><div className="im"><LocalImg id={x.id} /></div><label>{x.name}</label></div>))}</div>] : []);
       })()}
 
       {tab === 'drawing' && <FormDrawing unitId={form.unit_id} />}
 
-      {tab === 'history' && <table className="fv-table"><tbody>
+      {pr && <div className="dv-sec" style={{ marginTop: 18 }}>History</div>}
+      {(tab === 'history' || pr) && <table className="fv-table"><tbody>
         <tr><td className="l">Created by</td><td><span className="lnk">{form.owner_name}</span>{form.owner_company ? ` (${form.owner_company})` : ''} on {d8t(form.created_at)}</td></tr>
         {data.history.map((h) => {
           const rejected = h.action === 'reject';
