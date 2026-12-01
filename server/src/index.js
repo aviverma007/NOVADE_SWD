@@ -5,6 +5,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { requireAuth, seedAdmin } from './auth.js';
+import { migrate } from './migrate.js';
 import authRoutes from './routes/auth.js';
 import projectRoutes from './routes/projects.js';
 import formRoutes from './routes/forms.js';
@@ -41,12 +42,14 @@ if (fs.existsSync(dist)) {
   app.get(/^\/(?!api).*/, (_req, res) => res.sendFile(path.join(dist, 'index.html')));
 }
 
-app.use((err, _req, res, _next) => {
-  console.error(err);
-  res.status(err.status || 500).json({ error: err.expose ? err.message : 'Server error' });
+app.use((err, req, res, _next) => {
+  console.error(new Date().toISOString(), req.method, req.originalUrl, '-', err.message);
+  res.status(err.status || 500).json({ error: err.expose ? err.message : `Server error: ${err.message}`.slice(0, 300) });
 });
 
 const port = Number(process.env.PORT || 5055);
-seedAdmin()
+migrate()
+  .catch((e) => console.error('Database upgrade failed:', e.message))
+  .then(() => seedAdmin())
   .catch((e) => console.error('Admin seed failed:', e.message))
   .finally(() => app.listen(port, () => console.log(`NOVADE_SWD API on http://localhost:${port}`)));

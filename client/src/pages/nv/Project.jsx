@@ -1,3 +1,4 @@
+import { NvWait } from '../../components/ui.jsx';
 /* Project level screens — same tabs, columns and toolbar buttons as Novade */
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -28,7 +29,7 @@ export function Overview() {
   const tabs = [{ key: 'overview', label: project?.name || 'Overview' }, ...(data?.boards || []).map((b) => ({ key: b.id, label: b.name }))];
   usePageChrome({ switchProject: true, onAdd: addMenu(nav, pid), onFilter: () => nav(`/p/${pid}/defects/dashboard`), tabs, tab, onTab: (t) => setSp(t === 'overview' ? {} : { tab: t }) }, [pid, tab, data, project]);
   if (tab !== 'overview') return <Board pid={pid} bid={tab} />;
-  if (!data) return <div className="muted">Loading…</div>;
+  if (!data) return <NvWait />;
   const st = (m, list) => list.map((x) => ({ name: m[x.status] || `Status ${x.status}`, value: x.n }));
   const N = (v) => <b className={!v ? 'zero' : ''}>{v || 0}</b>;
   return (
@@ -222,7 +223,7 @@ export function DefectsDashboard() {
   const [tab, setTab] = useState('By Case');
   const { data } = useApi(`/projects/${pid}/defects-dashboard`, [pid]);
   usePageChrome({ switchProject: true, extra: [{ icon: '▢', title: 'Select units', onClick: () => {} }], onFilter: () => {}, tabs: DD_TABS.map((t) => ({ key: t, label: t })), tab, onTab: setTab }, [tab]);
-  if (!data) return <div className="muted">Loading…</div>;
+  if (!data) return <NvWait />;
   return (
     <>
       <Cap pid={pid} />
@@ -327,7 +328,7 @@ export function FormsDashboard() {
   const tpls = useApi(`/templates?project=${pid}`, [pid]);
   usePageChrome({ switchProject: true, onAdd: templateMenu(nav, pid, tpls.data), onFilter: () => nav(`/p/${pid}/forms`), extra: [{ icon: '⇅', title: 'Sort by', onClick: () => {} }],
     tabs: FD_TABS.map((t) => ({ key: t, label: t })), tab, onTab: setTab }, [tab, tpls.data]);
-  if (!data) return <><Cap pid={pid} /><div className="muted">Loading…</div></>;
+  if (!data) return <><Cap pid={pid} /><NvWait /></>;
   const pct = (v) => (data.plot.units ? `${Math.round((v / data.plot.units) * 10000) / 100}%` : '0%');
   return (
     <>

@@ -37,6 +37,13 @@ export default function Layout() {
   const [pending, setPending] = useState(0);
   const [collapsed, setCollapsed] = useState(false);
   const [pop, setPop] = useState(null);
+  const [apiErr, setApiErr] = useState(null);
+  useEffect(() => {
+    const h = (e) => setApiErr(e.detail);
+    window.addEventListener('api-error', h);
+    return () => window.removeEventListener('api-error', h);
+  }, []);
+  useEffect(() => { setApiErr(null); }, [loc.pathname, loc.search]);
   const m = loc.pathname.match(/^\/p\/([^/]+)/);
   const [pid, setPid] = useState(m ? m[1] : '');
 
@@ -154,6 +161,9 @@ export default function Layout() {
           </div>
         )}
         <div className="nv-content">
+          {apiErr && <div className="alert error" style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+            <span>Could not load data — {apiErr}</span>
+            <button className="btn sm" onClick={() => window.location.reload()}>Retry</button></div>}
           <Outlet context={{ setProject: (id) => { if (id && id !== pid) setPid(id); } }} />
         </div>
       </main>

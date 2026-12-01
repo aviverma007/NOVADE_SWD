@@ -9,14 +9,21 @@ export const session = {
 };
 
 export async function api(path, { method = 'GET', body, raw = false } = {}) {
-  const res = await fetch(`/api${path}`, {
-    method,
-    headers: {
-      ...(body ? { 'Content-Type': 'application/json' } : {}),
-      ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  let res;
+  try {
+    res = await fetch(`/api${path}`, {
+      method,
+      headers: {
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+        ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    const msg = 'Cannot reach the server — is it running?';
+    window.dispatchEvent(new CustomEvent('api-error', { detail: `${path.split('?')[0]}: ${msg}` }));
+    throw new Error(msg);
+  }
   if (res.status === 401 && !path.startsWith('/auth/login')) {
     session.clear();
     window.location.href = '/login';
@@ -28,7 +35,11 @@ export async function api(path, { method = 'GET', body, raw = false } = {}) {
     window.location.href = '/change-password';
     throw new Error(data.error);
   }
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (!res.ok) {
+    const msg = data.error || `Request failed (${res.status})`;
+    window.dispatchEvent(new CustomEvent('api-error', { detail: `${path.split('?')[0]}: ${msg}` }));
+    throw new Error(msg);
+  }
   return data;
 }
 

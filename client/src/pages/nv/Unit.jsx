@@ -1,3 +1,4 @@
+import { NvWait } from '../../components/ui.jsx';
 /* Unit view — Novade layout: tabs Defects · Cases · Forms · Info · Drawing · Archive · Photos */
 import { useEffect, useState } from 'react';
 import { useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
@@ -60,7 +61,7 @@ export default function UnitView() {
     tabs, tab, onTab: (t) => setSp({ tab: t }),
   }, [tab, u, nForms, photos.data, role]);
 
-  if (head.loading) return <div className="muted">Loading…</div>;
+  if (head.loading) return <NvWait />;
   if (!u) return <div className="alert error">Unit not found</div>;
   const rows = data.data?.rows || data.data;
   return (

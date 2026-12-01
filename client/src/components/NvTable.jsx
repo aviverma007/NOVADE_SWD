@@ -1,3 +1,4 @@
+import { useLastApiError } from '../hooks.js';
 /* Novade-style list: "1-100 of N" with page numbers, sortable header, clickable rows */
 export function NvPager({ page, total, size = 100, onPage }) {
   if (total == null) return null;
@@ -15,7 +16,8 @@ export function NvPager({ page, total, size = 100, onPage }) {
   );
 }
 
-export default function NvTable({ columns, rows, total, page = 1, onPage, onRow, sort, onSort, footer, empty = 'No Data', rowKey = 'id' }) {
+export default function NvTable({ columns, rows, total, page = 1, onPage, onRow, sort, onSort, footer, empty = 'No Data', rowKey = 'id', error }) {
+  const lastErr = useLastApiError();
   return (
     <>
       {onPage && <NvPager page={page} total={total ?? rows?.length ?? 0} onPage={onPage} />}
@@ -35,7 +37,7 @@ export default function NvTable({ columns, rows, total, page = 1, onPage, onRow,
         </thead>
         <tbody>
           {(!rows || rows.length === 0) ? (
-            <tr><td colSpan={columns.length} style={{ textAlign: 'center', color: 'var(--muted)', padding: 24, cursor: 'default' }}>{rows ? empty : 'Loading…'}</td></tr>
+            <tr><td colSpan={columns.length} style={{ textAlign: 'center', color: 'var(--muted)', padding: 24, cursor: 'default' }}>{rows ? empty : (error || lastErr) ? `Could not load — ${error || lastErr}` : 'Loading…'}</td></tr>
           ) : rows.map((r, i) => (
             <tr key={r[rowKey] ?? i} onClick={() => onRow && onRow(r)} style={onRow ? undefined : { cursor: 'default' }}>
               {columns.map((c) => <td key={c.key} className={c.align === 'r' ? 'r' : ''}>{c.render ? c.render(r) : (r[c.key] ?? '')}</td>)}

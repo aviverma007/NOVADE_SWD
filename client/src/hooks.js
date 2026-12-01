@@ -21,3 +21,14 @@ export function useDebounced(value, ms = 350) {
   useEffect(() => { const t = setTimeout(() => setV(value), ms); return () => clearTimeout(t); }, [value, ms]);
   return v;
 }
+
+/** Last API error broadcast by api.js (cleared when the page path changes). */
+export function useLastApiError() {
+  const [err, setErr] = useState(null);
+  useEffect(() => {
+    const h = (e) => setErr(e.detail);
+    window.addEventListener('api-error', h);
+    return () => window.removeEventListener('api-error', h);
+  }, []);
+  return err;
+}

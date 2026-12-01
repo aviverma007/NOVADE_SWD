@@ -1,3 +1,4 @@
+import { useLastApiError } from '../hooks.js';
 import { Link } from 'react-router-dom';
 
 export const Loading = ({ text = 'Loading…' }) => <div className="muted pad">{text}</div>;
@@ -73,4 +74,13 @@ export function Tabs({ value, options, onChange }) {
 
 export function Empty({ text = 'Nothing here yet.' }) {
   return <div className="empty">{text}</div>;
+}
+
+/** Shown while a page's main request is in flight; turns into an error with Retry if any API call fails. */
+export function NvWait({ error }) {
+  const last = useLastApiError();
+  const e = error || last;
+  if (e) return <div className="alert error" style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+    <span>Could not load data — {e}</span><button className="btn sm" onClick={() => window.location.reload()}>Retry</button></div>;
+  return <div className="muted pad">Loading…</div>;
 }
