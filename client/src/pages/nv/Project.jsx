@@ -265,63 +265,94 @@ function exportBlocks(name, blocks) {
 
 /* ======================= DEFECTS: Defect by Units / Cases / Defects / Assignees ======================= */
 const DBU_TABS = [['all', 'All'], ['open', 'With Open Defects'], ['new', 'With New Defects'], ['wip', 'With WIP Defects'], ['d7', '< 7 Days'], ['d14', '7 - 14 Days'], ['d22', '15 - 22 Days'], ['d30', '23 - 30 Days'], ['d31', '> 30 Days'], ['overdue', 'With Overdue Defects'], ['completed', 'With Completed Defects'], ['closed', 'With All Closed Defects'], ['notinspected', 'Not Inspected']];
+/* Generic Novade list screen: blue tabs with counts, caption + title, pager + ⋯ menu, sortable table */
+function NvListScreen({ endpoint, defaultTab, columns, rowLink, toolbar, title, select = false }) {
+  const { pid } = useParams();
+  const nav = useNavigate();
+  const [sp, setSp] = useSearchParams();
+  const tab = sp.get('tab') || defaultTab;
+  const pg = Number(sp.get('page') || 1);
+  const [search, setSearch] = useState('');
+  const dsearch = useDebounced(search);
+  const [sel, setSel] = useState([]);
+  const keys = ['block', 'level', 'ut', 'start', 'end', 'type', 'location', 'assignee', 'atype', 'allcompleted'];
+  const params = { ...Object.fromEntries(keys.filter((k) => sp.get(k)).map((k) => [k, sp.get(k)])), page: pg, search: dsearch };
+  const { data, error } = useScreen(`/projects/${pid}/nv/${endpoint}/${tab}${qs(params)}`);
+  const set = (patch) => { const o = Object.fromEntries(sp.entries()); Object.entries(patch).forEach(([k, v]) => { if (v === '' || v == null) delete o[k]; else o[k] = v; }); setSp(o); };
+  const cols = typeof columns === 'function' ? columns(data || {}) : columns;
+  usePageChrome({
+    order: ['back', 'filter', 'extra', 'export'],
+    back: true,
+    filterPanel: toolbar?.filter === false || (toolbar?.noFilterOn || []).includes(tab) ? null : {
+      value: Object.fromEntries(keys.map((k) => [k, sp.get(k) || ''])),
+      onChange: (v) => set({ ...v, page: '' }),
+      fields: (toolbar?.filters || [{ key: 'ut', label: 'Type', options: [{ value: 'units', label: 'Units' }, { value: 'common', label: 'Common Areas' }] }]),
+    },
+    onExport: () => exportCsv(`${pid}_${endpoint}_${tab}`, cols.filter((c) => typeof c.label === 'string'), data?.rows || []),
+    search: { value: search, onChange: (v) => { setSearch(v); set({ page: '' }); } },
+    tabs: (data?.tabs || []).map((x) => ({ key: x.key, label: x.label })), tab, onTab: (k) => { setSel([]); setSp({ tab: k }); },
+  }, [pid, tab, data, sp.toString(), search]);
+  if (!data) return <NvWait error={error} />;
+  return (
+    <>
+      <div className="nv-cap">{data.cap}</div>
+      <div className="nv-title">{title ? title(data) : data.title}</div>
+      {data.showAllCompleted && <label className="nvb-checks"><input type="checkbox" checked={sp.get('allcompleted') === '1'} onChange={(e) => set({ allcompleted: e.target.checked ? '1' : '' })} />All Completed</label>}
+      {!data.total && !search ? <div className="nv-empty-line">{data.empty || 'No Data'}</div> : (
+        <NvTable columns={cols} rows={data.rows} total={data.total} page={pg} onPage={(n) => set({ page: n })}
+          rowColor={(r) => (r.priority ? 'red' : r.color ? 'custom' : null)} select={select} selected={sel} onSelect={setSel}
+          title={`${pid}_${endpoint}_${tab}`} onRow={(r) => { const l = rowLink && rowLink(r, data, pid); if (l) nav(l); }} />)}
+    </>
+  );
+}
+
+const zoneCols = (d) => [{ key: 'cluster', label: d.zones?.zone1 || 'Cluster', sortValue: (r) => r.cluster },
+  { key: 'floor', label: d.zones?.zone2 || 'Floor' },
+  { key: 'plot', label: d.zones?.zone3 || 'Plot', render: (r) => <>{r.plot}{r.plot_ref ? <span className="muted"> {r.plot_ref}</span> : null}</> }];
+
 export function DefectByUnits() {
-  const { pid } = useParams();
-  const nav = useNavigate();
-  const [tab, setTab] = useState('all');
-  const [pg, setPg] = useState(1);
-  const { data } = useApi(`/projects/${pid}/defects-by-units?tab=${tab}&page=${pg}`, [pid, pg, tab]);
-  const cols = [{ key: 'cluster', label: 'Cluster' }, { key: 'floor', label: 'Floor' }, { key: 'plot', label: 'Plot' }, { key: 'tags', label: 'Tags' }, { key: 'owner', label: 'Owner' }, { key: 'new_', label: 'New Defects', align: 'r' }, { key: 'wip', label: 'WIP Defects', align: 'r' }, { key: 'rectified', label: 'Rectified Defects', align: 'r' }, { key: 'completed', label: 'Completed Defects', align: 'r' }, { key: 'closed', label: 'Closed Defects', align: 'r' }];
-  const label = (k, l) => (k === 'all' && data?.counts ? `${l} (${data.counts.all})` : k === 'notinspected' && data?.counts ? `${l} (${data.counts.notinspected})` : k === tab && data ? `${l} (${data.total})` : l);
-  usePageChrome({ onFilter: () => {}, onExport: () => exportCsv('defects_by_plot', cols, data?.rows || []), tabs: DBU_TABS.map(([k, l]) => ({ key: k, label: label(k, l) })), tab, onTab: (t) => { setTab(t); setPg(1); } }, [data, tab]);
-  const title = DBU_TABS.find(([k]) => k === tab)?.[1] || 'All';
-  return <><Cap pid={pid} /><div className="nv-title">Defects by Plot: {title}</div>
-    {data && !data.rows.length ? <div className="nv-empty">No Data</div> : <NvTable columns={cols} rows={data?.rows} total={data?.total} page={pg} onPage={setPg} onRow={(r) => nav(`/units/${r.id}`)} />}</>;
+  return <NvListScreen endpoint="defects-by-units" defaultTab="all"
+    rowLink={(r) => `/units/${r.id}`}
+    columns={(d) => [...zoneCols({ zones: { zone1: d.columns?.zone1, zone2: d.columns?.zone2, zone3: d.columns?.zone3 } }),
+      { key: 'tags', label: 'Tags' }, { key: 'owner', label: 'Owner' },
+      { key: 'new_', label: 'New Defects' }, { key: 'wip', label: 'WIP Defects' },
+      ...(d.columns?.useRectified ? [{ key: 'rectified', label: 'Rectified Defects' }] : []),
+      { key: 'completed', label: 'Completed Defects' },
+      ...(d.columns?.canClose ? [{ key: 'closed', label: 'Closed Defects' }] : []),
+      ...(d.columns?.handover ? [{ key: 'handover', label: 'Date Handed Over', render: (r) => d8(r.handover) }] : [])]} />;
 }
 
-const CASE_TABS = [['all', 'All'], ['0', 'New'], ['1', 'Pending Start'], ['2', 'WIP'], ['3', 'Completed'], ['7', 'Closed'], ['9', 'Reopen'], ['archived', 'Archived']];
 export function Cases() {
-  const { pid } = useParams();
-  const [sp, setSp] = useSearchParams();
-  const tab = sp.get('tab') || 'all';
-  const [pg, setPg] = useState(1);
-  const { data } = useApi(`/projects/${pid}/cases?status=${tab}&page=${pg}`, [pid, tab, pg]);
-  const nav = useNavigate();
-  const cols = [{ key: 'cluster', label: 'Cluster' }, { key: 'floor', label: 'Floor' }, { key: 'plot', label: 'Plot' }, { key: 'case_number', label: 'Case Number' }, { key: 'defects', label: 'Defects', align: 'r' }, { key: 'tag', label: 'Tag' }, { key: 'lodged_by', label: 'Lodged By' }, { key: 'lodge_date', label: 'Lodge Date', render: (r) => d8(r.lodge_date) }, { key: 'submitted_date', label: 'Submitted Date', render: (r) => d8(r.submitted_date) }, { key: 'target_date', label: 'Target/Compl. Date', render: (r) => d8(r.target_date) }];
-  usePageChrome({ onFilter: () => {}, onExport: () => exportCsv('cases', cols, data?.rows || []), tabs: CASE_TABS.map(([k, l]) => ({ key: k, label: l })), tab, onTab: (t) => { setPg(1); setSp({ tab: t }); } }, [tab, data]);
-  return <><Cap pid={pid} /><div className="nv-title">Cases</div>
-    {data && !data.rows.length ? <div className="nv-empty">No Cases</div> : <NvTable columns={cols} rows={data?.rows} total={data?.total} page={pg} onPage={setPg} onRow={(r) => nav(`/p/${pid}/defects?case=${r.id}`)} />}</>;
+  return <NvListScreen endpoint="cases" defaultTab="all" select toolbar={{ noFilterOn: ['archived'] }}
+    columns={(d) => [...zoneCols(d),
+      { key: 'case_number', label: 'Case Number', render: (r) => <>{r.case_number}{r.ref ? <span className="muted"> {r.ref}</span> : null}</> },
+      { key: 'defects', label: 'Defects' },
+      ...(d.showStatus ? [{ key: 'status', label: 'Status' }] : []),
+      ...(d.showTag ? [{ key: 'tag', label: 'Tag' }] : []),
+      { key: 'lodged_by', label: 'Lodged by' },
+      { key: 'lodge_date', label: 'Lodge Date', render: (r) => d8(r.lodge_date), sortValue: (r) => r.lodge_date },
+      { key: 'submitted_date', label: 'Submitted Date', render: (r) => d8(r.submitted_date), sortValue: (r) => r.submitted_date },
+      { key: 'last_date', label: d.lastLabel || 'Target/Compl. Date', render: (r) => d8(r.last_date), sortValue: (r) => r.last_date }]} />;
 }
 
-const DEF_TABS = [['all', 'All'], ['0', 'New'], ['2', 'WIP'], ['1', 'Pending Start'], ['3', 'Rectified'], ['4', 'Completed'], ['7', 'Closed'], ['8', 'Rejected'], ['9', 'Reopen'], ['high', 'High Priority'], ['unassigned', 'Non-Assigned']];
-const DEF_STATUS = { 0: 'New', 1: 'Pending', 2: 'WIP', 3: 'Rectified', 4: 'Completed', 7: 'Closed', 8: 'Rejected' };
 export function Defects() {
-  const { pid } = useParams();
-  const [sp, setSp] = useSearchParams();
-  const tab = sp.get('tab') || 'all';
-  const [pg, setPg] = useState(1);
-  const { data } = useApi(`/projects/${pid}/defectlist?status=${tab}&page=${pg}`, [pid, tab, pg]);
-  const nav = useNavigate();
-  const cols = [{ key: 'cluster', label: 'Cluster' }, { key: 'floor', label: 'Floor' }, { key: 'plot', label: 'Plot' }, { key: 'location', label: 'Location' }, { key: 'type', label: 'Type' }, { key: 'description', label: 'Description' }, { key: 'assignee', label: 'Assignee' }, { key: 'status', label: 'Status', render: (r) => DEF_STATUS[r.status] || r.status }, { key: 'lodge_date', label: 'Lodge Date', render: (r) => d8(r.lodge_date) }];
-  usePageChrome({ onFilter: () => {}, extra: [{ icon: '👤', title: 'Assign to', onClick: () => nav(`/p/${pid}/assignees`) }], onExport: () => exportCsv('defects', cols, data?.rows || []), tabs: DEF_TABS.map(([k, l]) => ({ key: k, label: l })), tab, onTab: (t) => { setPg(1); setSp({ tab: t }); } }, [tab, data]);
-  return <><Cap pid={pid} /><div className="nv-title">Defects</div>
-    {data && !data.rows.length ? <div className="nv-empty">No Defects</div> : <NvTable columns={cols} rows={data?.rows} total={data?.total} page={pg} onPage={setPg} />}</>;
+  return <NvListScreen endpoint="defects" defaultTab="all" select
+    columns={(d) => [...zoneCols(d),
+      ...(d.showId ? [{ key: 'defect_id', label: 'Defect ID' }] : []),
+      { key: 'location', label: 'Location' }, { key: 'type', label: 'Type' }, { key: 'description', label: 'Description' },
+      { key: 'lodged_date', label: 'Lodged Date', render: (r) => d8(r.lodged_date), sortValue: (r) => r.lodged_date },
+      { key: 'status', label: 'Status', render: (r) => <>{r.status}{r.tag ? <span className="muted"> {r.tag}</span> : null}</> },
+      { key: 'lodged_by', label: 'Lodged by' }, { key: 'assignee', label: 'Assignee' }, { key: 'days', label: d.daysHeader || 'Nb. Days Open' }]} />;
 }
 
 export function Assignees() {
-  const { pid } = useParams();
-  const [tab, setTab] = useState('all');
-  const [pg, setPg] = useState(1);
-  const { data } = useApi(`/projects/${pid}/assignees?tab=${tab}`, [pid, tab]);
-  const all = useApi(`/projects/${pid}/assignees`, [pid]);
-  const rt = (h) => (h == null ? '' : `${Math.floor(h / 24)} Days ${h % 24} Hours`);
-  const cols = [{ key: 'assignee', label: 'Assignee' }, { key: 'wip', label: 'WIP Defects Count (Cc)', render: (r) => `${r.wip} (0)` }, { key: 'rectified', label: 'Rectified (Cc)', render: (r) => `${r.rectified} (0)` },
-    { key: 'overdue', label: 'Overdue (Cc)', render: (r) => `${r.overdue} (0)` }, { key: 'completed', label: 'Completed Defects Count (Cc)', render: (r) => `${r.completed} (0)` },
-    { key: 'total', label: 'Total (Cc)', render: (r) => `${r.total} (0)` }, { key: 'response_hours', label: 'Response Time', render: (r) => rt(r.response_hours), csv: (r) => rt(r.response_hours) }];
-  usePageChrome({ onFilter: () => {}, onExport: () => exportCsv('assignees', cols, data || []),
-    tabs: [{ key: 'all', label: `All (${all.data?.length ?? '…'})` }, { key: 'wip', label: 'With WIP Defects' }, { key: 'overdue', label: 'With Overdue Defects' }, { key: 'completed', label: 'With Completed Defects' }],
-    tab, onTab: (t) => { setTab(t); setPg(1); } }, [tab, data, all.data]);
-  return <><Cap pid={pid} /><div className="nv-title">Assignees</div><NvTable columns={cols} rows={data?.slice((pg - 1) * 100, pg * 100)} total={data?.length} page={pg} onPage={setPg} /></>;
+  return <NvListScreen endpoint="assignees" defaultTab="all"
+    toolbar={{ filters: [{ key: 'atype', label: 'Assignee Type', options: [{ value: 'company', label: 'Companies' }, { value: 'group', label: 'Groups' }, { value: 'person', label: 'People' }] }] }}
+    rowLink={(r, d, pid) => `/p/${pid}/defects?tab=all&assignee=${encodeURIComponent(r.id)}`}
+    columns={(d) => [{ key: 'name', label: 'Assignee' }, { key: 'wip', label: 'WIP Defects Count (Cc)' },
+      ...(d.useRectified ? [{ key: 'rectified', label: 'Rectified (Cc)' }] : []),
+      { key: 'overdue', label: 'Overdue (Cc)' }, { key: 'completed', label: 'Completed Defects Count (Cc)' },
+      { key: 'total', label: 'Total (Cc)' }, { key: 'response', label: 'Response Time' }]} />;
 }
 
 /* ======================= FORMS: Dashboard / by Units / Types / Files ======================= */

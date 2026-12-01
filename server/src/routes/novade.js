@@ -2,6 +2,8 @@
 import { Router } from 'express';
 import { q } from '../db.js';
 import { defectsDashboard } from '../nv/defectsDashboard.js';
+import { defectsByUnits } from '../nv/defectsByUnits.js';
+import { casesList, defectsList, assigneesList } from '../nv/lists.js';
 
 const r = Router();
 const wrap = (fn) => (req, res, next) => fn(req, res).catch(next);
@@ -557,5 +559,19 @@ r.get('/projects/:id/nv/defects-dashboard/:tab', wrap(async (req, res) => {
   if (!out) return res.status(404).json({ error: 'Project not found' });
   res.json(out);
 }));
+
+r.get('/projects/:id/nv/defects-by-units/:tab', wrap(async (req, res) => {
+  const out = await defectsByUnits(req.params.id, req.params.tab, req.query);
+  if (!out) return res.status(404).json({ error: 'Project not found' });
+  res.json(out);
+}));
+
+for (const [name, fn] of [['cases', casesList], ['defects', defectsList], ['assignees', assigneesList]]) {
+  r.get(`/projects/:id/nv/${name}/:tab`, wrap(async (req, res) => {
+    const out = await fn(req.params.id, req.params.tab, req.query);
+    if (!out) return res.status(404).json({ error: 'Project not found' });
+    res.json(out);
+  }));
+}
 
 export default r;

@@ -175,7 +175,7 @@ function byDefect(pg, p, data) {
 }
 
 /* ---------- unit roll-up (getProjectUnitData) ---------- */
-function unitRollup(p, data) {
+export function unitRollup(p, data) {
   const units = data.units.concat(data.commonareas);
   const R = {}; units.forEach((u) => { R[u.id] = { new: 0, w06: 0, w714: 0, w1522: 0, w2330: 0, w30: 0, rectified: 0, completed: p.canClose ? 0 : u.defectsarch, closed: p.canClose ? u.defectsarch : 0, overdue: 0, wip: 0 }; });
   const t = today(); const d30 = addDays(t, -30); const d22 = addDays(t, -22); const d14 = addDays(t, -14); const d7 = addDays(t, -7);
@@ -497,13 +497,9 @@ function defectStatusGrid(pg, p, data, units) {
 
 /* ---------- By Assignee ---------- */
 async function byAssignee(pg, p, data) {
-  const [companies, people, groups] = await Promise.all([
-    q(`SELECT c.id, c.name FROM nv.companies c WHERE EXISTS (SELECT 1 FROM nv.project_contractors pc WHERE pc.company_id=c.id AND pc.project_id=@id)
-         OR EXISTS (SELECT 1 FROM nv.defects d WHERE d.contractor_id=c.id AND d.project_id=@id) ORDER BY c.name`, { id: p.id }).catch(() => []),
-    q(`SELECT 'p.'+pe.id AS id, pe.name FROM nv.people pe WHERE EXISTS (SELECT 1 FROM nv.defects d WHERE d.contractor_id='p.'+pe.id AND d.project_id=@id) ORDER BY pe.name`, { id: p.id }).catch(() => []),
-    q(`SELECT 'f.'+g.id AS id, g.name FROM nv.flex_groups g WHERE EXISTS (SELECT 1 FROM nv.defects d WHERE d.contractor_id='f.'+g.id AND d.project_id=@id) ORDER BY g.name`, { id: p.id }).catch(() => []),
-  ]);
-  const all = [...companies, ...groups, ...people];
+  const { projectAssignees } = await import('./lists.js');
+  const all = await projectAssignees(p.id);
+
   const c = { wip: {}, od: {}, rect: {}, comp: {}, closed: {} }; const inc = (m, k) => { m[k] = (m[k] || 0) + 1; };
   const t = today();
   data.defects.forEach((d) => {
