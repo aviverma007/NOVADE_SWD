@@ -1,0 +1,15 @@
+# Novade data exports contain staff PII - never commit
+*.json.gz
+novade_export*.json
+data/
+exports/
+# env / secrets
+.env
+.env.*
+!.env.example
+# node / python
+node_modules/
+dist/
+__pycache__/
+*.pyc
+.venv/
