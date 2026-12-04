@@ -47,6 +47,20 @@ def ts(ms):
     return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).replace(tzinfo=None)
 
 
+def fid(v):
+    """A file id; Novade sometimes stores {"Default": ["<id>", ...]} (one plan per layer) - take the first id."""
+    v = s(v)
+    if v and v.startswith("{"):
+        try:
+            for ids in json.loads(v).values():
+                ids = ids if isinstance(ids, list) else [ids]
+                if ids and ids[0]:
+                    return str(ids[0])[:40]
+        except ValueError:
+            pass
+        return None
+    return v
+
 def s(v, maxlen=None):
     if v is None:
         return None
@@ -401,7 +415,7 @@ def run(data, L):
             utt.add((x["id"], t, "available"))
     L.insert("nv.unit_types", ["id", "project_id", "name", "plan_file_id", "plan3d_file_id"],
              [(x["id"], x.get("projectid") if x.get("projectid") in projects else None, s(x.get("name")) or x["id"],
-               s(x.get("fileid")), s(x.get("fileid3d"))) for x in g("novadetrack.unittypes")])
+               fid(x.get("fileid")), fid(x.get("fileid3d"))) for x in g("novadetrack.unittypes")])
     L.insert("nv.unit_type_locations", ["unit_type_id", "location_id"], sorted(utl))
     L.insert("nv.unit_type_templates", ["unit_type_id", "template_id", "kind"], sorted(utt))
     L.insert("nv.units", ["id", "project_id", "unit_type_id", "name", "block", "level", "ref", "status_id",

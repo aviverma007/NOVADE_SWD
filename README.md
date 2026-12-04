@@ -126,21 +126,28 @@ opens it (avatar menu → **Switch Account**). Administrators of the main accoun
 accounts (avatar menu → **Add another account**); **Manage Users** gives people access to the current account.
 
 Loading an account's Novade data (one account at a time):
-1. In Novade, avatar menu → Switch Account → the account; open one of its projects and run `importer/export_snippet.js`
-   in the browser console (downloads `novade_export.json`).
+1. In Novade (Chrome), avatar menu → Switch Account → the account; open one of its projects. F12 → Console → paste
+   `importer/export_snippet.js`, `importer/export_archive_snippet.js` and `importer/export_photos_snippet.js`, then run
+   `__swdExport('orchard')`, `__swdArchive('orchard')` and (optional, large) `__swdPhotos('orchard')`.
+   They download `novade_export_orchard_partNN.json`, `novade_archive_orchard_*.json` and `novade_photos_orchard_partNNN.zip`.
 2. In SWD Quality open the same account once (Switch Account) so its database exists.
 3. Import it into that account only:
    ```
-   python importer/import_novade.py --file novade_export.json --server localhost --user sa --password "***" --account swd3
-   python importer/create_users.py --server localhost --user sa --password "***" --account swd3 --first-password "<first password>"
-   python importer/import_photos.py --zips <folder> --dest <UPLOAD_DIR> --server localhost --user sa --password "***" --account swd3
+   python importer/import_novade.py --file "novade_export_orchard_part*.json" --archive "novade_archive_orchard_*.json" --server localhost --user sa --password "***" --account swd4
+   python importer/create_users.py --server localhost --user sa --password "***" --account swd4 --first-password "<first password>"
+   python importer/import_photos.py --zips <folder> --pattern "novade_photos_orchard_part*.zip" --dest <UPLOAD_DIR> --server localhost --user sa --password "***" --account swd4
    ```
-   Without `--account` the main account is used, as before. Re-running an account's import replaces only that account.
+   Without `--account` the main account is used. Re-running an account's import replaces only that account
+   (defects, cases and comments created in SWD Quality itself are kept).
 
-## Taking a fresh export from Novade
-1. Sign in at `https://s1.novade.net` in Chrome and open a project so the data loads.
-2. F12 → Console → paste the script in [`importer/export_snippet.js`](importer/export_snippet.js) → it downloads `novade_export.json`.
-3. Run the importer (step 2).
+| Novade account | Site | `--account` | Export name | Projects |
+|---|---|---|---|---|
+| SmartWorldDevelopers | Gems | *(none)* | gems | Gems - Finishes, Gems - Pour, SWD Gems Sector89 - CRM Milestone |
+| swd2 | One DXP | swd2 | onedxp_v2 | One DXP - Finishes, One DXP - Pour |
+| swd3 | The Edition | swd3 | edition | The Edition Finishes, The Edition Structure, The Edition, Sector - 66 - CRM Milestone |
+| swd4 | Orchard | swd4 | orchard | Orchard - Finishes, Orchard - Pour, SWD Orchard, Sector61 - CRM Milestone |
+| swd5 | Sky Arc | swd5 | skyarc | Sky Arc, Sector - 69 - CRM Milestone, The Sky Arc Finishes, The Sky Arc Structures |
+| swd6 | Trump Tower | swd6 | trump | Trump Tower Finishes, Trump Tower Structures, Trump Tower, Sector - 69 - CRM Milestone |
 
 ## Known gaps
 - **Defect & case records** were archived inside Novade and are not in the browser export; only their
