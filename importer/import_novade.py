@@ -539,7 +539,8 @@ def run(data, L):
 
 def main():
     ap = argparse.ArgumentParser(description="Import a Novade export into SQL Server")
-    ap.add_argument("--file", default="novade_export.json")
+    ap.add_argument("--file", nargs="+", default=["novade_export.json"],
+                    help="export file(s) or pattern, e.g. novade_export_onedxp_part*.json (parts are merged)")
     ap.add_argument("--archive", nargs="*", default=[],
                     help="archive files or patterns, e.g. C:\\Downloads\\novade_archive_*.json")
     ap.add_argument("--signature-dir", default=None,
@@ -552,7 +553,8 @@ def main():
     ap.add_argument("--account", default=None, help="Novade account code: swd2, swd3 ... (default: main account)")
     a = ap.parse_args()
     _acc_id, account_db, _main = resolve(a)
-    if not os.path.exists(a.file):
+    live_paths = sorted({p for pat in a.file for p in glob.glob(pat)})
+    if not live_paths:
         sys.exit(f"Export file not found: {a.file}")
 
     global SIGDIR
@@ -561,9 +563,17 @@ def main():
     if a.archive and not archive_paths:
         sys.exit(f"No archive files match {a.archive}")
     t0 = time.time()
-    print(f"Reading {a.file} ...")
-    with open(a.file, encoding="utf-8") as fh:
-        data = json.load(fh)
+    data, by_name = [], {}
+    for path in live_paths:     # an export may come in parts; tables split across parts are merged
+        print(f"Reading {os.path.basename(path)} ...")
+        with open(path, encoding="utf-8") as fh:
+            for t in json.load(fh):
+                n = t.get("name")
+                if n in by_name:
+                    by_name[n]["items"].extend(t.get("items") or [])
+                else:
+                    by_name[n] = t
+                    data.append(t)
     conn = pymssql.connect(server=a.server, port=a.port, user=a.user, password=a.password,
                            database=account_db, charset="UTF-8", autocommit=False)
     try:

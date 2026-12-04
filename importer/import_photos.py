@@ -24,7 +24,9 @@ from accounts_db import resolve
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--zips", required=True, help="folder containing novade_photos_part*.zip")
+    ap.add_argument("--zips", required=True, help="folder containing the photo zips")
+    ap.add_argument("--pattern", default="novade_photos_part*.zip",
+                    help="zip file names, e.g. novade_photos_onedxp_part*.zip (default: novade_photos_part*.zip)")
     ap.add_argument("--dest", required=True, help="photo folder of the app (UPLOAD_DIR)")
     ap.add_argument("--server", default=os.getenv("DB_SERVER", "localhost"))
     ap.add_argument("--port", default=int(os.getenv("DB_PORT", "1433")), type=int)
@@ -35,7 +37,7 @@ def main():
     a = ap.parse_args()
     _acc_id, account_db, _main = resolve(a)
 
-    zips = sorted(glob.glob(os.path.join(a.zips, "novade_photos_part*.zip")))
+    zips = sorted(glob.glob(os.path.join(a.zips, a.pattern)))
     if not zips:
         raise SystemExit(f"No novade_photos_part*.zip found in {a.zips}")
     dest_root = os.path.abspath(os.path.join(a.dest, "novade"))
