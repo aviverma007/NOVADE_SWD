@@ -228,7 +228,7 @@ async function unitNewCaseId(p, unit, user) {
   const name = await newCaseName(p, unit);
   await q(`INSERT INTO nv.cases(id, project_id, unit_id, name, status, owner, created_at, is_archived, extra_json)
            VALUES (@id, @pid, @u, @name, @s, @owner, SYSUTCDATETIME(), 0, @ex)`,
-  { id, pid: p.id, u: unit.id, name, s: ST.NEW, owner: user.name, ex: JSON.stringify({ phase: p.phase & 3 }) });
+  { id, pid: p.id, u: unit.id, name, s: ST.NEW, owner: user.name, ex: JSON.stringify({ phase: p.phase & 3, src: 'app' }) });
   await addLog(p.id, CASES, id, 'creation', '', name, user.name);
   return id;
 }
@@ -320,7 +320,7 @@ async function insertComment(values) {
   await q(`INSERT INTO nv.comments(id, project_id, defect_id, case_id, unit_id, owner, comment_html, created_at, type, let_assignee_see)
            VALUES (@id, @pid, @d, @c, @u, @o, @t, SYSUTCDATETIME(), @ty, @see)`,
   { id, pid: values.projectid, d: values.defectid || null, c: values.caseid || null, u: values.unitid || null, o: values.owner,
-    t: values.comment, ty: values.type ?? 0, see: values.letAssigneeSee ? 1 : 0 });
+    t: values.comment, ty: values.type ?? 0, see: values.letAssigneeSee ? 1 : 0 });   // let_assignee_see NOT NULL marks app comments
   return id;
 }
 /* askForComment: reason comment for reject / reopen */
@@ -391,7 +391,7 @@ r.post('/units/:id/defects', wrap(async (req, res) => {
            VALUES (@id, @pid, @u, @c, @s, @pr, @loc, @ty, @st, @de, @ct, @cc, @ow, @lb, SYSUTCDATETIME(), @ai, @tg, 0, @ex)`,
   { id, pid: p.id, u: unit.id, c: caseId || null, s: ST.NEW, pr: b.priority ? 1 : 0, loc: String(b.location || '').trim(), ty: type, st: subtype,
     de: String(b.description || '').trim(), ct: b.contractorid || '', cc: b.ccids || '', ow: owner, lb: req.user.name, ai: b.additionalinfo || null,
-    tg: b.delay || null, ex: JSON.stringify({ phase: p.phase & 3 }) });
+    tg: b.delay || null, ex: JSON.stringify({ phase: p.phase & 3, src: 'app' }) });
   await addLog(p.id, DEFECTS, id, 'creation', '', 'created', req.user.name);
   for (const ph of (b.photos || []).slice(0, 20)) await saveFile(DEFECTS, id, ph, req.user, FOLDER.before);
   await audit(req, 'defect.create', 'defect', id, { unit: unit.id, case: caseId });
@@ -795,7 +795,7 @@ r.post('/cases/:id/action', wrap(async (req, res) => {
   } else if (action === 'move-new') {   // moveNewDefects: NEW defects of a running case go to a new case
     const unit = await getUnit(c.unitid);
     const id = newId(); const name = await newCaseName(p, unit);
-    await q(`INSERT INTO nv.cases(id, project_id, unit_id, name, status, owner, created_at, is_archived) VALUES (@id,@pid,@u,@n,@s,@o,SYSUTCDATETIME(),0)`,
+    await q(`INSERT INTO nv.cases(id, project_id, unit_id, name, status, owner, created_at, is_archived, extra_json) VALUES (@id,@pid,@u,@n,@s,@o,SYSUTCDATETIME(),0,'{"src":"app"}')`,
       { id, pid: p.id, u: unit.id, n: name, s: ST.NEW, o: who });
     for (const d of defects.filter((x) => x.status === ST.NEW)) await update('defect', d, { caseid: id }, req.user);
     await audit(req, 'case.move-new', 'case', c.id, { to: id });
@@ -993,7 +993,7 @@ r.post('/projects/:pid/defects/import', wrap(async (req, res) => {
   const caseIds = {};
   for (const [k, c] of Object.entries(newCases)) {
     const id = newId(); caseIds[k] = id;
-    await q(`INSERT INTO nv.cases(id, project_id, unit_id, name, status, owner, created_at, is_archived) VALUES (@id,@pid,@u,@n,@s,@o,SYSUTCDATETIME(),0)`,
+    await q(`INSERT INTO nv.cases(id, project_id, unit_id, name, status, owner, created_at, is_archived, extra_json) VALUES (@id,@pid,@u,@n,@s,@o,SYSUTCDATETIME(),0,'{"src":"app"}')`,
       { id, pid: p.id, u: c.unit.id, n: c.name, s: c.status, o: req.user.name });
   }
   for (const d of out) {
@@ -1004,7 +1004,7 @@ r.post('/projects/:pid/defects/import', wrap(async (req, res) => {
     { id, pid: p.id, u: d.unit.id, c: d.caseid || caseIds[d.caseKey] || null, s: d.status, loc: d.location, ty: d.type, st: d.subtype, de: d.description,
       ct: d.contractorid || '', ow: [d.lodgedby, d.contractorid].filter(Boolean).join('|'), lb: d.lodgedby, d: dt(d.date), ca: dt(d.confirmationdate), cb: d.confirmedby || null,
       td: dt(d.targetdate), co: dt(d.completiondate), cob: d.completedby || null, cl: dt(d.closingdate), clb: d.closedby || null, rj: dt(d.rejecteddate), rjb: d.rejectedby || null,
-      tg: d.delay || null, ex: JSON.stringify({ phase: p.phase & 3, imported: true }) });
+      tg: d.delay || null, ex: JSON.stringify({ phase: p.phase & 3, imported: true, src: 'app' }) });
     if (d.comment) await insertComment({ projectid: p.id, defectid: id, owner: d.lodgedby, comment: d.comment });
   }
   await audit(req, 'defect.import', 'project', p.id, { defects: out.length, cases: Object.keys(newCases).length });

@@ -294,12 +294,16 @@ def run(data, L):
     T = {t["name"]: t.get("items") or [] for t in data if t.get("name")}
     g = lambda n: T.get(n, [])
 
-    print("Clearing existing Novade data (forms and photos created in the app are kept) ...")
+    print("Clearing existing Novade data (forms, defects, cases, comments and photos created in the app are kept) ...")
     keep_app = {
         "form_values": "WHERE form_id NOT IN (SELECT id FROM nv.forms WHERE source = 'app')",
         "form_history": "WHERE form_id NOT IN (SELECT id FROM nv.forms WHERE source = 'app')",
         "forms": "WHERE source <> 'app'",
         "files": "WHERE local_path IS NULL",
+        # defects, cases and comments created in SWD Quality (not in Novade) are kept
+        "defects": "WHERE ISNULL(CASE WHEN ISJSON(extra_json) = 1 THEN JSON_VALUE(extra_json, '$.src') END, '') <> 'app'",
+        "cases": "WHERE ISNULL(CASE WHEN ISJSON(extra_json) = 1 THEN JSON_VALUE(extra_json, '$.src') END, '') <> 'app'",
+        "comments": "WHERE let_assignee_see IS NULL",
     }
     for t in DATA_TABLES:
         L.cur.execute(f"DELETE FROM nv.{t} {keep_app.get(t, '')}")
