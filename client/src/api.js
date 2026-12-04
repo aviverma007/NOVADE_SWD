@@ -17,12 +17,35 @@ export const session = {
   clear() { try { localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(USER_KEY); } catch { /* ignore */ } },
 };
 
-export async function api(path, { method = 'GET', body, raw = false } = {}) {
+/* requests in flight -> thin progress bar at the top of the page */
+let busy = 0;
+const setBusy = (d) => { busy = Math.max(0, busy + d); window.dispatchEvent(new CustomEvent('api-busy', { detail: busy })); };
+
+/* last answer of every GET, per account: a screen you open again shows at once and refreshes in the background */
+export const apiCache = new Map();
+export const cacheKey = (path) => `${account.id || 'main'}|${path}`;
+
+export async function api(path, opts = {}) {
+  setBusy(1);
+  try {
+    const data = await apiCall(path, opts);
+    const method = opts.method || 'GET';
+    if (method === 'GET' && !opts.raw) {
+      if (apiCache.size > 150) apiCache.delete(apiCache.keys().next().value);
+      apiCache.set(cacheKey(path), data);
+    }
+    else if (method !== 'GET') apiCache.clear();
+    return data;
+  } finally { setBusy(-1); }
+}
+
+async function apiCall(path, { method = 'GET', body, raw = false, fresh = false } = {}) {
   let res;
   try {
     res = await fetch(`/api${path}`, {
       method,
       headers: {
+        ...(fresh ? { 'Cache-Control': 'no-cache' } : {}),
         ...(body ? { 'Content-Type': 'application/json' } : {}),
         ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}),
         ...(account.id ? { 'X-Account': account.id } : {}),

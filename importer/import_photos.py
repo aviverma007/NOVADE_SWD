@@ -48,6 +48,13 @@ def main():
     cur.execute("SET QUOTED_IDENTIFIER ON; SET ANSI_NULLS ON; SET ANSI_PADDING ON; SET ANSI_WARNINGS ON; SET ARITHABORT ON; SET CONCAT_NULL_YIELDS_NULL ON; SET NUMERIC_ROUNDABORT OFF;")
     cur.execute("SELECT id FROM nv.files WHERE local_path IS NULL OR local_path LIKE %s", (dest_root + "%",))
     known = {r[0] for r in cur.fetchall()}
+    # project covers / logos and unit-type plans may not be in the file list: register them when their image arrives
+    cur.execute("""SELECT cover_file_id FROM nv.projects WHERE cover_file_id IS NOT NULL
+                   UNION SELECT logo_file_id FROM nv.projects WHERE logo_file_id IS NOT NULL
+                   UNION SELECT plan_file_id FROM nv.unit_types WHERE plan_file_id IS NOT NULL""")
+    extra = {r[0] for r in cur.fetchall()} - known
+    cur.execute("SELECT id FROM nv.files")
+    extra -= {r[0] for r in cur.fetchall()}
     cur.execute("SELECT COUNT(*) FROM nv.files WHERE local_path IS NULL")
     missing_before = cur.fetchone()[0]
 
@@ -58,6 +65,12 @@ def main():
             rows = list(csv.DictReader(io.TextIOWrapper(z.open("manifest.csv"), encoding="utf-8")))
             for row in rows:
                 fid, fname = row["id"], row["file"]
+                if fid in extra:
+                    ext = fname.rsplit(".", 1)[-1].lower()
+                    cur.execute("INSERT INTO nv.files(id, name, mime, linked_table) VALUES (%s, %s, %s, 'projects')",
+                                (fid, fname, "image/png" if ext == "png" else "image/jpeg"))
+                    extra.discard(fid)
+                    known.add(fid)
                 if fid not in known:
                     unknown += 1
                     continue

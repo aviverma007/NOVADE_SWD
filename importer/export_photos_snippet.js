@@ -5,7 +5,7 @@ window.__swdPhotos = async (acc, opts = {}) => {
   const crc32 = (u8) => { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = crcT[(c ^ u8[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
   const enc = new TextEncoder();
   const extOf = (f) => { const m = String(f.name || '').match(/\.(\w{2,5})$/); if (m) return m[1].toLowerCase(); const t = String(f.mime || ''); return t.includes('png') ? 'png' : t.includes('pdf') ? 'pdf' : 'jpg'; };
-  let all = (Query.select('system.files', 'id,name,mime,size,linkedtable') || []).filter((f) => f.id);
+  let all = opts.list || (Query.select('system.files', 'id,name,mime,size,linkedtable') || []).filter((f) => f.id);
   if (opts.ids) all = all.filter((f) => opts.ids.has(f.id));
   st.total = all.length;
   const LIMIT = 500 * 1024 * 1024;
@@ -71,4 +71,18 @@ window.__swdPhotos = async (acc, opts = {}) => {
   st.done = true;
   void worker; void queue;
 };
-'started photos';
+
+// project cover pictures, logos and unit-type plans of the signed-in account (small):
+//   __swdCovers('trump')  ->  novade_photos_covers_trump_part001.zip
+window.__swdCovers = async (acc) => {
+  const ids = new Set();
+  const add = (v) => {
+    v = String(v || '');
+    if (v.startsWith('{')) { try { Object.values(JSON.parse(v)).flat().forEach((x) => x && ids.add(String(x))); } catch (e) { /* skip */ } } else if (v) ids.add(v);
+  };
+  for (const t of ['NovadeTrack.projects', 'NovadeTrack.publicprojects']) (Query.select(t, 'id,fileid,logoid') || []).forEach((p) => { add(p.fileid); add(p.logoid); });
+  (Query.select('NovadeTrack.unittypes', 'id,fileid,fileid3d') || []).forEach((u) => { add(u.fileid); add(u.fileid3d); });
+  await window.__swdPhotos('covers_' + acc, { list: [...ids].map((id) => ({ id, name: '', mime: 'image/jpeg' })), parallel: 4 });
+  return window.__swdPhotoState;
+};
+'photo exporters ready';

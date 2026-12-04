@@ -35,6 +35,41 @@ export function Popover({ anchor, items, onClose }) {
 
 const APP_VERSION = '1.1';
 
+/* thin bar at the very top while the server is answering (shows after 120 ms so quick answers don't flicker) */
+function TopProgress() {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    let t = null;
+    const h = (e) => {
+      clearTimeout(t);
+      if (e.detail > 0) t = setTimeout(() => setOn(true), 120);
+      else t = setTimeout(() => setOn(false), 180);
+    };
+    window.addEventListener('api-busy', h);
+    return () => { clearTimeout(t); window.removeEventListener('api-busy', h); };
+  }, []);
+  return <div className={`nv-progress${on ? ' on' : ''}`} aria-hidden="true"><i /></div>;
+}
+
+/* tab band with a pill that glides to the chosen tab */
+function TabBar({ tabs, tab, onTab }) {
+  const box = useRef(null);
+  const [pill, setPill] = useState(null);
+  useLayoutEffect(() => {
+    const el = box.current?.querySelector('.nv-tab.on');
+    if (!el) { setPill(null); return; }
+    setPill({ left: el.offsetLeft, top: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight });
+  }, [tab, tabs]);
+  return (
+    <div className="nv-tabbar" ref={box}>
+      {pill && <span className="nv-tab-pill" style={{ transform: `translate(${pill.left}px, ${pill.top}px)`, width: pill.width, height: pill.height }} />}
+      {tabs.map((t) => (
+        <button key={t.key} className={`nv-tab${tab === t.key ? ' on' : ''}`} onClick={() => onTab?.(t.key)}>{t.label}</button>
+      ))}
+    </div>
+  );
+}
+
 export default function Layout() {
   const loc = useLocation();
   const nav = useNavigate();
@@ -46,6 +81,17 @@ export default function Layout() {
   const [pop, setPop] = useState(null);
   const [apiErr, setApiErr] = useState(null);
   const [fpOpen, setFpOpen] = useState(false);
+  const contentRef = useRef(null);
+  // switching a tab inside a page: the content softly morphs into the new tab (the page keeps its state)
+  const lastTab = useRef(chrome.tab);
+  useEffect(() => {
+    if (lastTab.current === chrome.tab) return;
+    lastTab.current = chrome.tab;
+    const el = contentRef.current?.querySelector('.nv-page');
+    if (!el?.animate || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    el.animate([{ opacity: 0.35, transform: 'translateY(6px) scale(.995)', filter: 'blur(2px)' },
+                { opacity: 1, transform: 'none', filter: 'none' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  }, [chrome.tab]);
   useEffect(() => {
     const h = (e) => setApiErr(e.detail);
     window.addEventListener('api-error', h);
@@ -116,6 +162,7 @@ export default function Layout() {
 
   return (
     <div className={`nv-shell${collapsed ? ' collapsed' : ''}`}>
+      <TopProgress />
       <header className="nv-header">
         <div className="nv-brand">
           <button className="tb-btn" title="Apps" onClick={(e) => open(e, appsMenu)}>▦</button>
@@ -201,14 +248,8 @@ export default function Layout() {
       </aside>
 
       <main className="nv-main">
-        {chrome.tabs && chrome.tabs.length > 0 && (
-          <div className="nv-tabbar">
-            {chrome.tabs.map((t) => (
-              <button key={t.key} className={`nv-tab${chrome.tab === t.key ? ' on' : ''}`} onClick={() => chrome.onTab?.(t.key)}>{t.label}</button>
-            ))}
-          </div>
-        )}
-        <div className="nv-content" style={{ position: 'relative' }}>
+        {chrome.tabs && chrome.tabs.length > 0 && <TabBar tabs={chrome.tabs} tab={chrome.tab} onTab={chrome.onTab} />}
+        <div className="nv-content" style={{ position: 'relative' }} ref={contentRef}>
           {fp && fpOpen && <div className="filter-panel">
             <div className="fp-head"><button onClick={() => setFpOpen(false)}>✕</button>Filter by</div>
             <div className="fp-grid">{fp.fields.map((f) => (
@@ -224,7 +265,9 @@ export default function Layout() {
           {apiErr && <div className="alert error" style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
             <span>Could not load data — {apiErr}</span>
             <button className="btn sm" onClick={() => { setApiErr(null); window.dispatchEvent(new Event('nv-refresh')); }}>Retry</button></div>}
-          <Outlet context={{ setProject: (id) => { if (id && id !== pid) setPid(id); } }} />
+          <div className="nv-page" key={loc.pathname}>
+            <Outlet context={{ setProject: (id) => { if (id && id !== pid) setPid(id); } }} />
+          </div>
         </div>
       </main>
       {pop && <Popover anchor={pop.anchor} items={pop.items} onClose={() => setPop(null)} />}

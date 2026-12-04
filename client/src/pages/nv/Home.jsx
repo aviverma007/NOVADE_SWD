@@ -14,11 +14,13 @@ export function HomeProjects() {
     <>
       <div className="nv-title" style={{ fontSize: 28 }}>Welcome To Quality</div>
       <div className="muted" style={{ marginBottom: 18 }}>Select a Project to Access Information</div>
+      {!data && <div className="proj-tiles">{[0, 1, 2].map((k) => <div key={k} className="proj-tile skel-tile"><div className="proj-img skel" /><div className="proj-name"><span className="skel" style={{ width: '60%' }} /></div></div>)}</div>}
       {data && !data.length && <div className="nv-empty">No projects in this account yet. Its Novade data is loaded with the importer (see README → Accounts).</div>}
       <div className="proj-tiles">
-        {(data?.some((p) => p.forms_total > 0) ? data.filter((p) => p.forms_total > 0) : data || []).map((p) => (
-          <div key={p.project_id} className="proj-tile" onClick={() => nav(`/p/${p.project_id}`)}>
-            <div className="proj-img"><img src={`/api/public/project-cover/${p.project_id}${account.id ? `?acc=${account.id}` : ''}`} alt="" onError={(e) => { e.target.style.display = 'none'; }} /><span>{(p.code || p.name).slice(0, 3)}</span></div>
+        {(data?.some((p) => p.forms_total > 0) ? data.filter((p) => p.forms_total > 0) : data || []).map((p, i) => (
+          <div key={p.project_id} className="proj-tile" style={{ animationDelay: `${i * 60}ms` }} onClick={() => nav(`/p/${p.project_id}`)}>
+            <div className="proj-img"><img src={`/api/public/project-cover/${p.project_id}${account.id ? `?acc=${account.id}` : ''}`} alt="" loading="lazy" decoding="async"
+              onLoad={(e) => e.target.classList.add('in')} onError={(e) => { e.target.style.display = 'none'; }} /><span>{(p.code || p.name).slice(0, 3)}</span></div>
             <div className="proj-name">{p.name}</div>
           </div>
         ))}

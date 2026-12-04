@@ -117,8 +117,12 @@ export default function NvTable({ columns, rows, total, page = 1, onPage, onRow,
           </tr>
         </thead>
         <tbody>
-          {(!shown || shown.length === 0) ? (
-            <tr><td colSpan={nCols} className="nv-nodata">{shown ? empty : (error || lastErr) ? `Could not load — ${error || lastErr}` : 'Loading…'}</td></tr>
+          {(!shown && !(error || lastErr)) ? (
+            [0, 1, 2, 3, 4, 5].map((k) => (
+              <tr key={`sk${k}`} className="nv-skel-row">{Array.from({ length: nCols }, (_, c) => <td key={c}><span className="skel" style={{ width: `${45 + ((k * 7 + c * 13) % 45)}%` }} /></td>)}</tr>
+            ))
+          ) : (!shown || shown.length === 0) ? (
+            <tr><td colSpan={nCols} className="nv-nodata">{shown ? empty : `Could not load — ${error || lastErr}`}</td></tr>
           ) : shown.map((r, i) => {
             if (r.__custom) return <tr key={r.__key || i} className="custom" onClick={r.onClick}>{rowColor && <td className="pri" />}{select && <td />}{r.__custom(cols)}</tr>;
             const k = r[rowKey] ?? i;

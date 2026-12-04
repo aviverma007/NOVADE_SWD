@@ -1,25 +1,32 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api } from './api.js';
+import { api, apiCache, cacheKey } from './api.js';
 
 /** const { data, error, loading, reload } = useApi('/projects', [deps]) */
 export function useApi(path, deps = []) {
-  const [state, setState] = useState({ data: null, error: null, loading: true });
-  const load = useCallback(() => {
+  const [state, setState] = useState(() => {
+    const hit = path ? apiCache.get(cacheKey(path)) : undefined;
+    return { data: hit ?? null, error: null, loading: !hit };
+  });
+  const load = useCallback((fresh = false) => {
     if (!path) { setState({ data: null, error: null, loading: false }); return; }
-    setState((s) => ({ ...s, loading: true, error: null }));
-    api(path)
-      .then((data) => setState({ data, error: null, loading: false }))
-      .catch((error) => setState({ data: null, error: error.message, loading: false }));
+    // show what we had for this screen right away (no blank page), then refresh it in the background
+    const hit = fresh ? undefined : apiCache.get(cacheKey(path));
+    setState((s) => ({ data: hit ?? s.data, error: null, loading: true }));
+    let live = true;
+    api(path, { fresh })
+      .then((data) => live && setState({ data, error: null, loading: false }))
+      .catch((error) => live && setState({ data: null, error: error.message, loading: false }));
+    return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, ...deps]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => load(), [load]);
   // ⋮ → Refresh / Retry re-fetch every list on the page without reloading the browser
   useEffect(() => {
-    const h = () => load();
+    const h = () => load(true);
     window.addEventListener('nv-refresh', h);
     return () => window.removeEventListener('nv-refresh', h);
   }, [load]);
-  return { ...state, reload: load };
+  return { ...state, reload: () => load(true) };
 }
 
 export function useDebounced(value, ms = 350) {

@@ -5,15 +5,40 @@ const r = Router();
 const wrap = (fn) => (req, res, next) => fn(req, res).catch(next);
 
 /* ---------- projects ---------- */
+/* project KPI numbers in one pass: forms are counted per (project, template, status) first, so the workflow
+   lookup runs once per status instead of once per form (same numbers as nv.v_project_kpis, much faster) */
+const kpiSql = (where = '') => `
+  WITH g AS (SELECT project_id, template_id, status_no, is_archived, COUNT(*) AS n
+               FROM nv.forms WHERE is_deleted = 0 ${where ? 'AND project_id=@id' : ''}
+              GROUP BY project_id, template_id, status_no, is_archived),
+       gc AS (SELECT g.*, CASE WHEN g.is_archived = 1 THEN 1
+                               WHEN g.status_no > 0 AND (s.next_action IS NULL OR s.next_action = '') THEN 1 ELSE 0 END AS closed
+                FROM g OUTER APPLY (SELECT TOP 1 ws.next_action FROM nv.workflow_states ws
+                                    WHERE ws.template_id = g.template_id AND ws.status_no = g.status_no) s),
+       fk AS (SELECT project_id, SUM(n) AS total,
+                     SUM(CASE WHEN status_no = 0 THEN n ELSE 0 END) AS draft,
+                     SUM(CASE WHEN closed = 1 THEN n ELSE 0 END) AS closed,
+                     SUM(CASE WHEN status_no > 0 AND closed = 0 THEN n ELSE 0 END) AS in_progress,
+                     SUM(CASE WHEN status_no < 0 THEN n ELSE 0 END) AS rejected
+                FROM gc GROUP BY project_id),
+       uk AS (SELECT project_id, COUNT(*) AS units, ISNULL(SUM(defects_archived), 0) AS da, ISNULL(SUM(cases_archived), 0) AS ca
+                FROM nv.units ${where ? 'WHERE project_id=@id' : ''} GROUP BY project_id)
+  SELECT p.id AS project_id, p.name, p.code, ISNULL(uk.units, 0) AS units,
+         ISNULL(fk.total, 0) AS forms_total, ISNULL(fk.draft, 0) AS forms_draft, ISNULL(fk.closed, 0) AS forms_closed,
+         ISNULL(fk.in_progress, 0) AS forms_in_progress, ISNULL(fk.rejected, 0) AS forms_rejected,
+         ISNULL(uk.da, 0) AS defects_archived, ISNULL(uk.ca, 0) AS cases_archived,
+         p.address, p.cover_file_id, p.use_defects, p.is_active
+    FROM nv.projects p LEFT JOIN fk ON fk.project_id = p.id LEFT JOIN uk ON uk.project_id = p.id
+   ${where ? 'WHERE p.id=@id' : ''}
+   ORDER BY ISNULL(fk.total, 0) DESC`;
+
 r.get('/projects', wrap(async (_req, res) => {
-  res.json(await q(`SELECT k.*, p.address, p.cover_file_id, p.use_defects, p.is_active
-                    FROM nv.v_project_kpis k JOIN nv.projects p ON p.id = k.project_id
-                    ORDER BY k.forms_total DESC`));
+  res.json(await q(kpiSql()));
 }));
 
 r.get('/projects/:id', wrap(async (req, res) => {
   const id = req.params.id;
-  const [kpi] = await q('SELECT * FROM nv.v_project_kpis WHERE project_id=@id', { id });
+  const [kpi] = await q(kpiSql('one'), { id });
   if (!kpi) return res.status(404).json({ error: 'Project not found' });
   const [project] = await q('SELECT * FROM nv.projects WHERE id=@id', { id });
   const blocks = await q(`SELECT ISNULL(block,'(none)') AS block, COUNT(*) AS units

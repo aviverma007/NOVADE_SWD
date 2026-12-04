@@ -473,3 +473,52 @@ a.chip:hover { text-decoration: none; background: #eef1f6; }
 .acc-grid { display: flex; flex-wrap: wrap; gap: 14px; }
 .acc-card { display: flex; gap: 12px; align-items: center; text-align: left; width: 230px; padding: 12px 14px; background: #eef0f3; border: 1px solid transparent; border-radius: 6px; cursor: pointer; font: inherit; font-size: 12.5px; color: var(--ink); word-break: break-all; }
 .acc-card:hover { border-color: #2768AF; background: #e6eef8; } .acc-card .ico { font-size: 20px; opacity: .7; }
+
+/* ---------- motion: loading bar, page & tab morphs, skeletons ---------- */
+.nv-progress { position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 100; pointer-events: none; opacity: 0; transition: opacity .25s ease; overflow: hidden; }
+.nv-progress.on { opacity: 1; }
+.nv-progress i { position: absolute; top: 0; bottom: 0; left: -40%; width: 40%; background: linear-gradient(90deg, transparent, #ff4d6a, #c8102e, #4f8cff, transparent); border-radius: 3px; animation: nv-progress 1.1s cubic-bezier(.4,0,.2,1) infinite; box-shadow: 0 0 10px rgba(200,16,46,.55); }
+@keyframes nv-progress { 0% { left: -40%; width: 30%; } 50% { width: 45%; } 100% { left: 100%; width: 30%; } }
+
+.nv-page { animation: nv-page-in .38s cubic-bezier(.2,.8,.2,1) both; transform-origin: 50% 0; }
+@keyframes nv-page-in { from { opacity: 0; transform: translateY(10px) scale(.992); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
+
+.nv-tabbar { position: sticky; }
+.nv-tab { position: relative; z-index: 1; transition: color .25s ease, background-color .2s ease; }
+.nv-tab.on { background: transparent; }
+.nv-tab-pill { position: absolute; left: 0; top: 0; border-radius: 16px; background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.18); transition: transform .38s cubic-bezier(.3,1.25,.4,1), width .38s cubic-bezier(.3,1.25,.4,1), height .3s ease; z-index: 0; }
+
+.nv-left .nav-item, .nav-item { transition: background-color .2s ease, color .2s ease, transform .2s ease, box-shadow .2s ease; }
+.nv-left .nav-item:hover { transform: translateX(3px); }
+.nv-left .nav-item.active { box-shadow: 0 4px 14px rgba(200,16,46,.35); }
+.btn, .tb-btn { transition: background-color .18s ease, transform .12s ease, box-shadow .18s ease; }
+.btn:active, .tb-btn:active { transform: scale(.96); }
+
+.proj-tile { animation: nv-tile-in .5s cubic-bezier(.2,.8,.2,1) both; transition: transform .3s cubic-bezier(.2,.8,.2,1), filter .3s ease; }
+.proj-tile:hover { transform: translateY(-4px) scale(1.015); }
+.proj-tile:hover .proj-img { filter: none; box-shadow: 0 14px 30px rgba(17,26,43,.28); }
+.proj-tile:active { transform: scale(.98); }
+.proj-img { transition: box-shadow .3s ease; }
+.proj-img img { opacity: 0; transform: scale(1.06); transition: opacity .5s ease, transform .8s cubic-bezier(.2,.8,.2,1); z-index: 1; }
+.proj-img img.in { opacity: 1; transform: scale(1); }
+.proj-tile:hover .proj-img img.in { transform: scale(1.05); }
+@keyframes nv-tile-in { from { opacity: 0; transform: translateY(14px) scale(.97); } to { opacity: 1; transform: none; } }
+
+.skel { display: inline-block; height: 12px; border-radius: 6px; background: linear-gradient(90deg, #e9edf3 0%, #f6f8fb 40%, #e9edf3 80%); background-size: 300% 100%; animation: nv-shimmer 1.3s ease-in-out infinite; vertical-align: middle; }
+.proj-img.skel { display: block; height: 180px; border-radius: 10px; }
+.skel-tile { cursor: default; animation: none; }
+.skel-tile:hover { transform: none; }
+.skel-tile .proj-name { background: #e3e8ef; height: 28px; display: flex; align-items: center; justify-content: center; }
+.nv-skel-row td { padding: 12px 10px; }
+.nv-skel-row:hover { background: transparent !important; cursor: default; }
+@keyframes nv-shimmer { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
+
+.nv-table tbody tr { transition: background-color .15s ease; }
+.popover { animation: nv-pop .18s cubic-bezier(.2,.8,.2,1) both; transform-origin: top left; }
+@keyframes nv-pop { from { opacity: 0; transform: translateY(-4px) scale(.97); } to { opacity: 1; transform: none; } }
+.card, .nv-card { animation: nv-fade .35s ease both; }
+@keyframes nv-fade { from { opacity: 0; } to { opacity: 1; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}

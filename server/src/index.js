@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { requireAuth, seedAdmin } from './auth.js';
 import { migrate } from './migrate.js';
+import { apiCache } from './cache.js';
 import authRoutes from './routes/auth.js';
 import projectRoutes from './routes/projects.js';
 import formRoutes from './routes/forms.js';
@@ -33,11 +34,11 @@ app.get('/api/public/project-cover/:pid', async (req, res) => {
     const [f] = await qOn(acc?.db_name || MAIN_DB, `SELECT fi.local_path, fi.mime FROM nv.projects p JOIN nv.files fi ON fi.id = p.cover_file_id
                          WHERE p.id=@pid AND fi.local_path IS NOT NULL`, { pid: req.params.pid });
     if (!f || !fs.existsSync(f.local_path)) return res.status(404).end();
-    res.type(f.mime || 'image/jpeg').sendFile(f.local_path);
+    res.set('Cache-Control', 'private, max-age=86400').type(f.mime || 'image/jpeg').sendFile(f.local_path);
   } catch { res.status(404).end(); }
 });
 // every other API call: signed-in user, run on the database of the chosen Novade account
-app.use('/api', requireAuth, accountContext);
+app.use('/api', requireAuth, accountContext, apiCache);
 app.use('/api', accountRoutes);
 app.use('/api', projectRoutes);
 app.use('/api', formRoutes);
@@ -49,7 +50,9 @@ app.use('/api/admin', adminRoutes);
 // serve the built React app (client/dist) from the same port in production
 const dist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../client/dist');
 if (fs.existsSync(dist)) {
-  app.use(express.static(dist));
+  // hashed bundles never change: let the browser keep them for a year; index.html is always re-checked
+  app.use('/assets', express.static(path.join(dist, 'assets'), { immutable: true, maxAge: '365d' }));
+  app.use(express.static(dist, { maxAge: 0 }));
   app.get(/^\/(?!api).*/, (_req, res) => res.sendFile(path.join(dist, 'index.html')));
 }
 
