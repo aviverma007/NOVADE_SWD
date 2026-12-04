@@ -52,7 +52,14 @@ export async function ensureAccountDb(acc) {
   const [x] = await qMain('SELECT DB_ID(@d) AS id', { d: acc.db_name });
   if (!x.id) {
     if (!/^[A-Za-z0-9_]+$/.test(acc.db_name)) throw new Error('Invalid database name');
-    await qMain(`CREATE DATABASE [${acc.db_name}]`);
+    try {
+      await qMain(`CREATE DATABASE [${acc.db_name}]`);
+    } catch (e) {
+      if (/permission denied/i.test(e.message)) {
+        throw new Error(`The SQL login cannot create the database for ${acc.name}. A SQL Server admin must run: ALTER SERVER ROLE dbcreator ADD MEMBER [${process.env.DB_USER || 'novade_app'}]; then reopen the account (or Switch Account back to SmartWorldDevelopers).`);
+      }
+      throw e;
+    }
     await migrateDb(acc.db_name, { fresh: true, quiet: true });
     console.log(`Account database ${acc.db_name} created for ${acc.name}`);
   }
