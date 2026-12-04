@@ -5,7 +5,10 @@ Loads a Novade export (novade_export.json) into the NOVADE_SWD SQL Server databa
 
     pip install -r importer/requirements.txt
     python importer/import_novade.py --file novade_export.json \
-        --server localhost --user sa --password "***" [--database NOVADE_SWD] [--port 1433]
+        --server localhost --user sa --password "***" [--database NOVADE_SWD] [--port 1433] [--account swd3]
+
+Several Novade accounts: export each account separately (Novade → Switch Account, then run export_snippet.js) and
+import it with --account <code> (swd2, swd3 ...). Each account is loaded into its own database; the others are untouched.
 
 Archived Novade data (older forms, defects, cases, photo records) exported with importer/export_archive.js:
     ... --archive "C:\\Downloads\\novade_archive_*.json" --signature-dir "<UPLOAD_DIR>\\signatures"
@@ -26,6 +29,8 @@ import time
 from datetime import datetime, timezone
 
 import pymssql
+
+from accounts_db import resolve
 
 # ----------------------------------------------------------------- helpers
 
@@ -539,8 +544,10 @@ def main():
     ap.add_argument("--port", default=int(os.getenv("DB_PORT", "1433")), type=int)
     ap.add_argument("--user", default=os.getenv("DB_USER"))
     ap.add_argument("--password", default=os.getenv("DB_PASSWORD"))
-    ap.add_argument("--database", default=os.getenv("DB_NAME", "NOVADE_SWD"))
+    ap.add_argument("--database", default=os.getenv("DB_NAME", "NOVADE_SWD"), help="main database")
+    ap.add_argument("--account", default=None, help="Novade account code: swd2, swd3 ... (default: main account)")
     a = ap.parse_args()
+    _acc_id, account_db, _main = resolve(a)
     if not os.path.exists(a.file):
         sys.exit(f"Export file not found: {a.file}")
 
@@ -554,7 +561,7 @@ def main():
     with open(a.file, encoding="utf-8") as fh:
         data = json.load(fh)
     conn = pymssql.connect(server=a.server, port=a.port, user=a.user, password=a.password,
-                           database=a.database, charset="UTF-8", autocommit=False)
+                           database=account_db, charset="UTF-8", autocommit=False)
     try:
         L = Loader(conn)
         run(data, L)

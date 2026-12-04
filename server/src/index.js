@@ -15,7 +15,9 @@ import adminRoutes from './routes/admin.js';
 import novadeRoutes from './routes/novade.js';
 import qualityRoutes from './routes/quality.js';
 import { startMailer } from './mail.js';
-import { q } from './db.js';
+import accountRoutes from './routes/accounts.js';
+import { setupAccounts, accountContext } from './accounts.js';
+import { qMain, qOn, MAIN_DB } from './db.js';
 
 const app = express();
 app.use(cors());
@@ -27,18 +29,22 @@ app.use('/api/auth', authRoutes);
 // project cover image for the Projects screen (no sign-in needed for this image only)
 app.get('/api/public/project-cover/:pid', async (req, res) => {
   try {
-    const [f] = await q(`SELECT fi.local_path, fi.mime FROM nv.projects p JOIN nv.files fi ON fi.id = p.cover_file_id
+    const [acc] = req.query.acc ? await qMain('SELECT db_name FROM nv.accounts WHERE id=@a', { a: Number(req.query.acc) || 0 }) : [];
+    const [f] = await qOn(acc?.db_name || MAIN_DB, `SELECT fi.local_path, fi.mime FROM nv.projects p JOIN nv.files fi ON fi.id = p.cover_file_id
                          WHERE p.id=@pid AND fi.local_path IS NOT NULL`, { pid: req.params.pid });
     if (!f || !fs.existsSync(f.local_path)) return res.status(404).end();
     res.type(f.mime || 'image/jpeg').sendFile(f.local_path);
   } catch { res.status(404).end(); }
 });
-app.use('/api', requireAuth, projectRoutes);
-app.use('/api', requireAuth, formRoutes);
-app.use('/api', requireAuth, libraryRoutes);
-app.use('/api', requireAuth, novadeRoutes);
-app.use('/api', requireAuth, qualityRoutes);
-app.use('/api/admin', requireAuth, adminRoutes);
+// every other API call: signed-in user, run on the database of the chosen Novade account
+app.use('/api', requireAuth, accountContext);
+app.use('/api', accountRoutes);
+app.use('/api', projectRoutes);
+app.use('/api', formRoutes);
+app.use('/api', libraryRoutes);
+app.use('/api', novadeRoutes);
+app.use('/api', qualityRoutes);
+app.use('/api/admin', adminRoutes);
 
 // serve the built React app (client/dist) from the same port in production
 const dist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../client/dist');
@@ -57,4 +63,6 @@ migrate()
   .catch((e) => console.error('Database upgrade failed:', e.message))
   .then(() => seedAdmin())
   .catch((e) => console.error('Admin seed failed:', e.message))
+  .then(() => setupAccounts())
+  .catch((e) => console.error('Accounts setup failed:', e.message))
   .finally(() => { startMailer(); app.listen(port, () => console.log(`NOVADE_SWD API on http://localhost:${port}`)); });

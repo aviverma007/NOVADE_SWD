@@ -468,3 +468,8 @@ a.chip:hover { text-decoration: none; background: #eef1f6; }
 .dd-img img { max-width: 120px; max-height: 90px; }
 .dd-legend { display: flex; gap: 16px; font-size: 12px; margin-bottom: 8px; } .dd-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 5px; vertical-align: -2px; }
 .nv-search { position: relative; } .nv-search .srch-x { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); border: 0; background: transparent; color: #aab; cursor: pointer; }
+/* account pages (Switch Account) */
+.acc-current { color: var(--muted); font-size: 13px; margin: -4px 0 14px; }
+.acc-grid { display: flex; flex-wrap: wrap; gap: 14px; }
+.acc-card { display: flex; gap: 12px; align-items: center; text-align: left; width: 230px; padding: 12px 14px; background: #eef0f3; border: 1px solid transparent; border-radius: 6px; cursor: pointer; font: inherit; font-size: 12.5px; color: var(--ink); word-break: break-all; }
+.acc-card:hover { border-color: #2768AF; background: #e6eef8; } .acc-card .ico { font-size: 20px; opacity: .7; }

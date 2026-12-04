@@ -1,6 +1,6 @@
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { useEffect, useRef, useState } from 'react';
-import { api, session, can } from '../api.js';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { api, session, can , account, switchAccount } from '../api.js';
 import { useChromeState, useGlobalSearch } from '../chrome.jsx';
 
 /* Same placement as Novade:
@@ -17,16 +17,23 @@ export function Popover({ anchor, items, onClose }) {
     const t = setTimeout(() => document.addEventListener('mousedown', h), 0);
     return () => { clearTimeout(t); document.removeEventListener('mousedown', h); };
   }, [onClose]);
+  useLayoutEffect(() => {   // keep the menu inside the window
+    const el = ref.current; if (!el || !anchor) return;
+    const w = el.offsetWidth; const r = anchor.getBoundingClientRect();
+    el.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px`;
+  });
   if (!anchor) return null;
   const r = anchor.getBoundingClientRect();
   return (
-    <div ref={ref} className="popover" style={{ top: r.bottom + 6, left: Math.max(8, Math.min(r.left, window.innerWidth - 260)) }}>
+    <div ref={ref} className="popover" style={{ top: r.bottom + 6, left: Math.max(8, Math.min(r.left, window.innerWidth - 260)), maxWidth: 'min(420px, calc(100vw - 16px))' }}>
       {items.map((it, i) => (it.header
         ? <div key={i} className="popover-head">{it.label}</div>
         : <button key={i} className="popover-item" onClick={() => { onClose(); it.onClick(); }}>{it.icon && <span className="pi">{it.icon}</span>}{it.label}</button>))}
     </div>
   );
 }
+
+const APP_VERSION = '1.1';
 
 export default function Layout() {
   const loc = useLocation();
@@ -51,6 +58,15 @@ export default function Layout() {
   const [pid, setPid] = useState(m ? m[1] : '');
 
   useEffect(() => { api('/projects').then(setProjects).catch(() => {}); }, []);
+  const [accs, setAccs] = useState(null);
+  useEffect(() => {
+    api('/accounts').then((d) => {
+      setAccs(d);
+      // remember the account actually opened and the role in it (screens use it for buttons)
+      if (d.current && String(d.current.id) !== account.id) account.set(d.current.id);
+      if (d.me && (d.me.role !== user.role)) session.set(session.token, { ...user, role: d.me.role });
+    }).catch(() => {});
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (m) { setPid(m[1]); try { localStorage.setItem(LAST, m[1]); } catch { /* ignore */ } }
     else if (/^\/($|my-actions|dashboard|recycle-bin|support)/.test(loc.pathname)) setPid('');
@@ -74,10 +90,17 @@ export default function Layout() {
     { label: 'People', icon: '☺', onClick: () => nav('/directory') },
     ...(can(user.role, 'admin') ? [{ label: 'Admin', icon: '⚙', onClick: () => nav('/admin') }] : []),
   ];
+  // Novade account menu: current account, My Account, Add another account, Switch Account, Other Accounts, Signout
+  const others = (accs?.accounts || []).filter((a) => a.id !== accs?.current?.id);
   const accountMenu = [
-    { header: true, label: `${user.name || ''} · ${user.role || ''}` },
+    { header: true, label: accs?.current ? `${accs.current.name} · ${accs.current.email || user.email || ''}` : user.email || user.name || '' },
+    { label: 'My Account', icon: '👤', onClick: () => nav('/account') },
+    ...(accs?.canAddAccount ? [{ label: 'Add another account', icon: '👥', onClick: () => nav('/account/switch?add=1') }] : []),
+    { label: 'Switch Account', icon: '⇄', onClick: () => nav('/account/switch') },
+    ...(others.length ? [{ header: true, label: 'Other Accounts' }, ...others.map((a) => ({ label: a.email || a.name, title: a.name, onClick: () => switchAccount(a.id) }))] : []),
+    { header: true, label: '' },
     { label: 'Change password', icon: '🔑', onClick: () => nav('/change-password') },
-    { label: 'Sign out', icon: '⎋', onClick: () => { session.clear(); nav('/login'); } },
+    { label: 'Signout', icon: '⎋', onClick: () => { session.clear(); account.set(''); nav('/login'); } },
   ];
   // Novade switchProjectPopup: every project, then "All Projects" (home dashboard)
   const projectSwitch = [...projects.map((p) => ({ label: p.name, onClick: () => nav(`/p/${p.project_id}`) })),
@@ -129,7 +152,16 @@ export default function Layout() {
       </header>
 
       <aside className="nv-left">
-        {pid ? (
+        {loc.pathname.startsWith('/account') ? (
+          <>
+            {item('/account', 'My Account', '👤', { exact: true })}
+            {item('/account/switch', 'Switch Account', '⇄')}
+            {user.role === 'admin' && item('/account/users', 'Manage Users', '👥')}
+            <div className="nv-sep" />
+            <div className="nv-group">VERSION {APP_VERSION}</div>
+            {accs?.current && <div className="nv-group" style={{ textTransform: 'none' }}>{accs.current.name}</div>}
+          </>
+        ) : pid ? (
           <>
             <div className="nv-group">QUALITY</div>
             {item(`/p/${pid}`, 'Overview', '▦')}

@@ -7,7 +7,7 @@
      SMTP_USER=quality@company.com  SMTP_PASS="..." MAIL_FROM="SWD Quality <quality@company.com>"
      APP_URL=http://192.168.66.28:5055      (links in the emails)
      MAIL_ENABLED=true                       (set false to stop sending) */
-import { q } from './db.js';
+import { qMain, q, dbKey } from './db.js';
 
 let transport = null;
 let transportTried = false;
@@ -56,7 +56,7 @@ export async function queueEmail({ to, subject, html, kind, linkedId }) {
     const list = [...new Set((Array.isArray(to) ? to : String(to || '').split(/[;,]/))
       .map((x) => String(x || '').trim().toLowerCase()).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)))];
     if (!list.length) return;
-    const [row] = await q(`INSERT INTO nv.email_outbox(to_emails, subject, body_html, kind, linked_id, status)
+    const [row] = await qMain(`INSERT INTO nv.email_outbox(to_emails, subject, body_html, kind, linked_id, status)
       OUTPUT INSERTED.id VALUES (@to, @s, @h, @k, @l, 'pending')`,
     { to: list.join(';'), s: String(subject).slice(0, 400), h: html, k: kind || null, l: linkedId ? String(linkedId).slice(0, 60) : null });
     if (mailConfigured()) setImmediate(() => sendOne(row.id).catch(() => {}));
@@ -66,22 +66,22 @@ export async function queueEmail({ to, subject, html, kind, linkedId }) {
 async function sendOne(id) {
   const t = await getTransport();
   if (!t) return;
-  const [m] = await q(`SELECT id, to_emails, subject, body_html FROM nv.email_outbox WHERE id=@id AND status='pending'`, { id });
+  const [m] = await qMain(`SELECT id, to_emails, subject, body_html FROM nv.email_outbox WHERE id=@id AND status='pending'`, { id });
   if (!m) return;
   try {
     await t.sendMail({ from: process.env.MAIL_FROM || process.env.SMTP_USER, bcc: m.to_emails.split(';'), subject: m.subject, html: m.body_html });
-    await q(`UPDATE nv.email_outbox SET status='sent', sent_at=SYSUTCDATETIME(), error=NULL WHERE id=@id`, { id });
+    await qMain(`UPDATE nv.email_outbox SET status='sent', sent_at=SYSUTCDATETIME(), error=NULL WHERE id=@id`, { id });
   } catch (e) {
-    await q(`UPDATE nv.email_outbox SET status='failed', error=@e WHERE id=@id`, { id, e: String(e.message).slice(0, 1000) });
+    await qMain(`UPDATE nv.email_outbox SET status='failed', error=@e WHERE id=@id`, { id, e: String(e.message).slice(0, 1000) });
   }
 }
 
 /** send everything still pending (runs every 5 minutes while SMTP is configured) */
 export async function flushOutbox() {
   if (!mailConfigured()) return;
-  const rows = await q(`SELECT TOP 50 id FROM nv.email_outbox WHERE status='pending' OR (status='failed' AND created_at > DATEADD(day,-1,SYSUTCDATETIME())) ORDER BY id`);
+  const rows = await qMain(`SELECT TOP 50 id FROM nv.email_outbox WHERE status='pending' OR (status='failed' AND created_at > DATEADD(day,-1,SYSUTCDATETIME())) ORDER BY id`);
   for (const r of rows) {
-    await q(`UPDATE nv.email_outbox SET status='pending' WHERE id=@id`, { id: r.id });
+    await qMain(`UPDATE nv.email_outbox SET status='pending' WHERE id=@id`, { id: r.id });
     await sendOne(r.id);
   }
 }
@@ -108,15 +108,16 @@ export async function assigneeEmails(ids, projectId) {
   return [...out].filter(Boolean);
 }
 
-let peopleCache = { at: 0, rows: [] };
+const peopleCache = new Map();
 async function allPeople() {
-  if (Date.now() - peopleCache.at < 5 * 60000) return peopleCache.rows;
+  const hit = peopleCache.get(dbKey());
+  if (hit && Date.now() - hit.at < 5 * 60000) return hit.rows;
   const raw = await q(`SELECT data_json FROM nv.raw_records WHERE table_name='novaderesources.people'`);
   const rows = raw.map((r) => { try { return JSON.parse(r.data_json); } catch { return null; } }).filter(Boolean)
     .map((x) => ({ id: x.id, name: x.name, username: x.username || x.name, email: x.email || '', company: x.companyid || '',
       groups: String(x.flexgroupids || '').split('|').filter(Boolean), projects: String(x.projectids || '').split('|'),
       active: !Number(x.delisted || 0) && !!x.userid }));   // Novade notifies people who have a login
-  peopleCache = { at: Date.now(), rows };
+  peopleCache.set(dbKey(), { at: Date.now(), rows });
   return rows;
 }
 export async function peopleOnProject(projectId) {

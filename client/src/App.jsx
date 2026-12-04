@@ -11,6 +11,7 @@ import Admin from './pages/Admin.jsx';
 import UnitView, { UnitEdit } from './pages/nv/Unit.jsx';
 import { DefectView, DefectEdit, NewDefect, CaseView, CaseEdit } from './pages/nv/Defect.jsx';
 import { DefectReport, CaseReport } from './pages/nv/Report.jsx';
+import { MyAccount, SwitchAccount, ManageUsers } from './pages/Account.jsx';
 import { HomeProjects, HomeMyActions, HomeDashboard, RecycleBin, Support } from './pages/nv/Home.jsx';
 import {
   Overview, ProjMyActions, UnitList, Mismatch, DefectsDashboard, DefectByUnits, Cases, Defects, Assignees,
@@ -68,6 +69,9 @@ export default function App() {
           <Route path="templates/:id" element={<TemplateDetail />} />
           <Route path="directory" element={<Directory />} />
           <Route path="admin" element={<Admin />} />
+          <Route path="account" element={<MyAccount />} />
+          <Route path="account/switch" element={<SwitchAccount />} />
+          <Route path="account/users" element={<ManageUsers />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

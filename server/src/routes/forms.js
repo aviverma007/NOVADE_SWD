@@ -450,7 +450,7 @@ r.post('/forms/export', wrap(async (req, res) => {
 
 /* Logs tab: field changes (Date, Username, Field, Old Value, New Value) */
 r.get('/forms/:id/logs', wrap(async (req, res) => {
-  const rows = await q(`SELECT a.id, a.created_at, u.name AS username, a.detail FROM nv.audit_log a LEFT JOIN nv.app_users u ON u.id=a.app_user_id
+  const rows = await q(`SELECT a.id, a.created_at, COALESCE(a.user_name, u.name) AS username, a.detail FROM nv.audit_log a LEFT JOIN nv.app_users u ON u.id=a.app_user_id
                         WHERE a.entity='form' AND a.entity_id=@id AND a.action='form.field' ORDER BY a.id DESC`, { id: req.params.id });
   const labels = Object.fromEntries((await q(`SELECT tf.name, tf.label FROM nv.template_fields tf JOIN nv.forms f ON f.template_id=tf.template_id WHERE f.id=@id`, { id: req.params.id })).map((x) => [x.name, x.label]));
   res.json(rows.map((r) => { const d = JSON.parse(r.detail || '{}'); return { id: r.id, created_at: r.created_at, username: r.username, field: labels[d.field] || d.field, old_value: d.old, new_value: d.new }; }));

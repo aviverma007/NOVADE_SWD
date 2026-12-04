@@ -5,7 +5,7 @@ import { Router } from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { q } from '../db.js';
+import { q, dbKey } from '../db.js';
 import { audit } from '../auth.js';
 import { ST, STATUS_LABEL, natural, loadProject } from '../nv/core.js';
 import { projectAssignees } from '../nv/lists.js';
@@ -89,17 +89,19 @@ async function getUnit(id) {
 }
 const unitFull = (p, u) => (u ? [p.zone1 && u.block ? `${p.zone1} ${u.block}` : u.block, p.zone2 && u.level ? `${p.zone2} ${u.level}` : u.level, `${p.zone3} ${u.name}`].filter(Boolean).join(', ') : '');
 
-let nameCache = { at: 0, companies: {}, people: [], groups: {} };
+const nameCache = new Map();
 async function directory() {
-  if (Date.now() - nameCache.at < 5 * 60000) return nameCache;
+  const hit = nameCache.get(dbKey());
+  if (hit && Date.now() - hit.at < 5 * 60000) return hit;
   const raw = await q(`SELECT table_name, data_json FROM nv.raw_records WHERE table_name IN ('novaderesources.companies','novaderesources.people','novaderesources.flexgroups')`);
   const companies = {}; const people = []; const groups = {};
   raw.forEach((x) => { let o; try { o = JSON.parse(x.data_json); } catch { return; }
     if (x.table_name === 'novaderesources.companies') companies[o.id] = o.name;
     else if (x.table_name === 'novaderesources.people') people.push({ id: o.id, name: o.name, username: o.username || o.name, companyid: o.companyid || '' });
     else groups[o.id] = o.name; });
-  nameCache = { at: Date.now(), companies, people, groups };
-  return nameCache;
+  const v = { at: Date.now(), companies, people, groups };
+  nameCache.set(dbKey(), v);
+  return v;
 }
 /* NovadeResourcesUtils.formatAssigneeNames */
 export async function assigneeNames(ids) {

@@ -1,5 +1,14 @@
 const TOKEN_KEY = 'swdq.token';
 const USER_KEY = 'swdq.user';
+const ACC_KEY = 'swdq.account';
+
+/* current Novade account (SmartWorldDevelopers, swd2 …): sent with every request */
+export const account = {
+  get id() { try { return localStorage.getItem(ACC_KEY) || ''; } catch { return ''; } },
+  set(id) { try { if (id) localStorage.setItem(ACC_KEY, String(id)); else localStorage.removeItem(ACC_KEY); } catch { /* ignore */ } },
+};
+/** open another account: like Novade, the app reloads on the new account's projects */
+export function switchAccount(id) { account.set(id); window.location.href = '/'; }
 
 export const session = {
   get token() { try { return localStorage.getItem(TOKEN_KEY); } catch { return null; } },
@@ -16,6 +25,7 @@ export async function api(path, { method = 'GET', body, raw = false } = {}) {
       headers: {
         ...(body ? { 'Content-Type': 'application/json' } : {}),
         ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}),
+        ...(account.id ? { 'X-Account': account.id } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
     });

@@ -3,19 +3,20 @@
    novadeprojects.moduledashboards and evaluated the same way FormDashboardDesigner does:
    sections → template options → one row per form; fields (unit / form / custom field / history step / formula),
    filters, indicators, charts, workflow colours. */
-import { q } from '../db.js';
+import { q, dbKey } from '../db.js';
 
 const parse = (s) => { try { return JSON.parse(s); } catch { try { return JSON.parse(String(s).replace(/[\u0000-\u001f]/g, ' ')); } catch { return null; } } };
 const mv = (s) => String(s || '').split('|').filter(Boolean);
 const ms = (d) => (d ? new Date(d).getTime() : '');
 const todayMs = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); };
 
-let cache = { at: 0, boards: [] };
+const cache = new Map();
 export async function allBoards() {
-  if (Date.now() - cache.at < 60000) return cache.boards;
+  const hit = cache.get(dbKey());
+  if (hit && Date.now() - hit.at < 60000) return hit.boards;
   const rows = await q(`SELECT data_json FROM nv.raw_records WHERE table_name='novadeprojects.moduledashboards'`);
   const boards = rows.map((r) => parse(r.data_json)).filter(Boolean).map((b) => ({ ...b, cfg: parse(b.config) })).filter((b) => b.cfg);
-  cache = { at: Date.now(), boards };
+  cache.set(dbKey(), { at: Date.now(), boards });
   return boards;
 }
 /** project-level designer dashboards shown as tabs on the project Overview (sorted by rank) */

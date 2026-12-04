@@ -1,6 +1,6 @@
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
-import { q } from './db.js';
+import { q, qMain } from './db.js';
 
 const SECRET = process.env.JWT_SECRET || 'change-me';
 export const ROLES = ['viewer', 'contractor', 'engineer', 'admin'];
@@ -31,22 +31,22 @@ export const requireRole = (min) => (req, res, next) =>
 
 /** create the first admin from env on an empty app_users table */
 export async function seedAdmin() {
-  const [{ n }] = await q('SELECT COUNT(*) AS n FROM nv.app_users');
+  const [{ n }] = await qMain('SELECT COUNT(*) AS n FROM nv.app_users');
   if (n > 0) return;
   const email = process.env.ADMIN_EMAIL, pwd = process.env.ADMIN_PASSWORD;
   if (!email || !pwd) {
     console.warn('No app users yet: set ADMIN_EMAIL and ADMIN_PASSWORD to create the first admin.');
     return;
   }
-  await q(`INSERT INTO nv.app_users(email, name, password_hash, role) VALUES (@email, @name, @hash, 'admin')`,
+  await qMain(`INSERT INTO nv.app_users(email, name, password_hash, role) VALUES (@email, @name, @hash, 'admin')`,
     { email, name: process.env.ADMIN_NAME || 'Administrator', hash: await bcrypt.hash(pwd, 10) });
   console.log(`Created admin user ${email}`);
 }
 
 export async function audit(req, action, entity, entityId, detail) {
   try {
-    await q(`INSERT INTO nv.audit_log(app_user_id, action, entity, entity_id, detail) VALUES (@u,@a,@e,@i,@d)`,
-      { u: req.user?.id ?? null, a: action, e: entity, i: entityId == null ? null : String(entityId),
+    await q(`INSERT INTO nv.audit_log(app_user_id, user_name, action, entity, entity_id, detail) VALUES (@u,@n,@a,@e,@i,@d)`,
+      { u: req.user?.id ?? null, n: req.user?.name ?? null, a: action, e: entity, i: entityId == null ? null : String(entityId),
         d: detail == null ? null : JSON.stringify(detail) });
   } catch (e) { console.error('audit failed', e.message); }
 }

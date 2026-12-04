@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
-import { q } from '../db.js';
+import { qMain as q } from '../db.js';
 import { sign, requireAuth } from '../auth.js';
 
 const r = Router();

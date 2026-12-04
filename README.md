@@ -117,6 +117,26 @@ cd server && pm2 start src/index.js --name swd-quality && pm2 save && pm2-startu
 
 ---
 
+## Accounts (SmartWorldDevelopers, swd2 … swd6)
+
+Like Novade, every account has its own projects, users, form types and dashboards, kept in its own database:
+the main account (SmartWorldDevelopers) uses `NOVADE_SWD`, the others `NOVADE_SWD_SWD2` … `NOVADE_SWD_SWD6`.
+The server creates the account list at first start; an account's database is created the first time someone
+opens it (avatar menu → **Switch Account**). Administrators of the main account can open every account and add
+accounts (avatar menu → **Add another account**); **Manage Users** gives people access to the current account.
+
+Loading an account's Novade data (one account at a time):
+1. In Novade, avatar menu → Switch Account → the account; open one of its projects and run `importer/export_snippet.js`
+   in the browser console (downloads `novade_export.json`).
+2. In SWD Quality open the same account once (Switch Account) so its database exists.
+3. Import it into that account only:
+   ```
+   python importer/import_novade.py --file novade_export.json --server localhost --user sa --password "***" --account swd3
+   python importer/create_users.py --server localhost --user sa --password "***" --account swd3 --first-password "<first password>"
+   python importer/import_photos.py --zips <folder> --dest <UPLOAD_DIR> --server localhost --user sa --password "***" --account swd3
+   ```
+   Without `--account` the main account is used, as before. Re-running an account's import replaces only that account.
+
 ## Taking a fresh export from Novade
 1. Sign in at `https://s1.novade.net` in Chrome and open a project so the data loads.
 2. F12 → Console → paste the script in [`importer/export_snippet.js`](importer/export_snippet.js) → it downloads `novade_export.json`.

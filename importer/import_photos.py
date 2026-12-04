@@ -19,6 +19,8 @@ import zipfile
 
 import pymssql
 
+from accounts_db import resolve
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -28,8 +30,10 @@ def main():
     ap.add_argument("--port", default=int(os.getenv("DB_PORT", "1433")), type=int)
     ap.add_argument("--user", default=os.getenv("DB_USER"))
     ap.add_argument("--password", default=os.getenv("DB_PASSWORD"))
-    ap.add_argument("--database", default=os.getenv("DB_NAME", "NOVADE_SWD"))
+    ap.add_argument("--database", default=os.getenv("DB_NAME", "NOVADE_SWD"), help="main database")
+    ap.add_argument("--account", default=None, help="Novade account code: swd2, swd3 ... (default: main account)")
     a = ap.parse_args()
+    _acc_id, account_db, _main = resolve(a)
 
     zips = sorted(glob.glob(os.path.join(a.zips, "novade_photos_part*.zip")))
     if not zips:
@@ -38,7 +42,7 @@ def main():
     os.makedirs(dest_root, exist_ok=True)
 
     conn = pymssql.connect(server=a.server, port=a.port, user=a.user, password=a.password,
-                           database=a.database, charset="UTF-8")
+                           database=account_db, charset="UTF-8")
     cur = conn.cursor()
     cur.execute("SET QUOTED_IDENTIFIER ON; SET ANSI_NULLS ON; SET ANSI_PADDING ON; SET ANSI_WARNINGS ON; SET ARITHABORT ON; SET CONCAT_NULL_YIELDS_NULL ON; SET NUMERIC_ROUNDABORT OFF;")
     cur.execute("SELECT id FROM nv.files WHERE local_path IS NULL OR local_path LIKE %s", (dest_root + "%",))
