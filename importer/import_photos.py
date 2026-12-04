@@ -19,7 +19,7 @@ import zipfile
 
 import pymssql
 
-from accounts_db import resolve
+from accounts_db import connect, resolve
 
 
 def main():
@@ -43,8 +43,7 @@ def main():
     dest_root = os.path.abspath(os.path.join(a.dest, "novade"))
     os.makedirs(dest_root, exist_ok=True)
 
-    conn = pymssql.connect(server=a.server, port=a.port, user=a.user, password=a.password,
-                           database=account_db, charset="UTF-8")
+    conn = connect(a, account_db)
     cur = conn.cursor()
     cur.execute("SET QUOTED_IDENTIFIER ON; SET ANSI_NULLS ON; SET ANSI_PADDING ON; SET ANSI_WARNINGS ON; SET ARITHABORT ON; SET CONCAT_NULL_YIELDS_NULL ON; SET NUMERIC_ROUNDABORT OFF;")
     cur.execute("SELECT id FROM nv.files WHERE local_path IS NULL OR local_path LIKE %s", (dest_root + "%",))

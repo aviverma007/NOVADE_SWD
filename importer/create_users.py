@@ -22,7 +22,7 @@ import os
 import bcrypt
 import pymssql
 
-from accounts_db import resolve
+from accounts_db import connect, resolve
 
 
 def main():
@@ -41,8 +41,8 @@ def main():
     admins = {e.strip().lower() for e in a.admins.split(",") if e.strip()}
 
     acc_id, account_db, main_db = resolve(a)
-    src = pymssql.connect(server=a.server, port=a.port, user=a.user, password=a.password, database=account_db, charset="UTF-8")
-    conn = pymssql.connect(server=a.server, port=a.port, user=a.user, password=a.password, database=main_db, charset="UTF-8")
+    src = connect(a, account_db)
+    conn = connect(a, main_db)
     scur = src.cursor(as_dict=True)
     cur = conn.cursor(as_dict=True)
     cur.execute("SET QUOTED_IDENTIFIER ON; SET ANSI_NULLS ON; SET ANSI_PADDING ON; SET ANSI_WARNINGS ON; SET ARITHABORT ON; SET CONCAT_NULL_YIELDS_NULL ON; SET NUMERIC_ROUNDABORT OFF;")

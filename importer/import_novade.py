@@ -26,11 +26,13 @@ import json
 import os
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+
+EPOCH = datetime(1970, 1, 1)
 
 import pymssql
 
-from accounts_db import resolve
+from accounts_db import connect, resolve
 
 # ----------------------------------------------------------------- helpers
 
@@ -44,7 +46,11 @@ def ts(ms):
         return None
     if ms < 10_000_000_000:          # seconds, not ms
         ms *= 1000
-    return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).replace(tzinfo=None)
+    try:                             # timedelta works on Windows for any date (fromtimestamp does not)
+        d = EPOCH + timedelta(milliseconds=ms)
+    except OverflowError:
+        return None
+    return d if 1900 <= d.year <= 2100 else None     # junk dates (typos like year 20250) -> NULL
 
 
 def fid(v):
@@ -588,8 +594,7 @@ def main():
                 else:
                     by_name[n] = t
                     data.append(t)
-    conn = pymssql.connect(server=a.server, port=a.port, user=a.user, password=a.password,
-                           database=account_db, charset="UTF-8", autocommit=False)
+    conn = connect(a, account_db)
     try:
         L = Loader(conn)
         run(data, L)
