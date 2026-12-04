@@ -1,6 +1,9 @@
 # Novade data exports contain staff PII - never commit
 *.json.gz
 novade_export*.json
+novade_archive*.json
+novade_photos*.zip
+novade_*.json
 data/
 exports/
 # env / secrets
