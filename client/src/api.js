@@ -7,8 +7,13 @@ export const account = {
   get id() { try { return localStorage.getItem(ACC_KEY) || ''; } catch { return ''; } },
   set(id) { try { if (id) localStorage.setItem(ACC_KEY, String(id)); else localStorage.removeItem(ACC_KEY); } catch { /* ignore */ } },
 };
-/** open another account: like Novade, the app reloads on the new account's projects */
-export function switchAccount(id) { account.set(id); window.location.href = '/'; }
+/** open another site (Gems, One DXP …): its projects show without reloading the page */
+export function switchAccount(id, to) {
+  account.set(id);
+  apiCache.clear();
+  window.dispatchEvent(new CustomEvent('nv-site', { detail: String(id) }));
+  if (to) window.dispatchEvent(new CustomEvent('nv-go', { detail: to }));
+}
 
 export const session = {
   get token() { try { return localStorage.getItem(TOKEN_KEY); } catch { return null; } },

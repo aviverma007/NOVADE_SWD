@@ -103,16 +103,26 @@ export default function Layout() {
   const m = loc.pathname.match(/^\/p\/([^/]+)/);
   const [pid, setPid] = useState(m ? m[1] : '');
 
-  useEffect(() => { api('/projects').then(setProjects).catch(() => {}); }, []);
   const [accs, setAccs] = useState(null);
+  const [sites, setSites] = useState([]);   // every site with its projects (💼 menu)
+  const [siteTick, setSiteTick] = useState(0);
   useEffect(() => {
+    api('/projects').then(setProjects).catch(() => {});
+    api('/accounts/projects').then(setSites).catch(() => {});
     api('/accounts').then((d) => {
       setAccs(d);
-      // remember the account actually opened and the role in it (screens use it for buttons)
+      // remember the site actually opened and the role in it (screens use it for buttons)
       if (d.current && String(d.current.id) !== account.id) account.set(d.current.id);
       if (d.me && (d.me.role !== user.role)) session.set(session.token, { ...user, role: d.me.role });
     }).catch(() => {});
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [siteTick]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const onSite = () => setSiteTick((t) => t + 1);
+    const onGo = (e) => nav(e.detail);
+    window.addEventListener('nv-site', onSite);
+    window.addEventListener('nv-go', onGo);
+    return () => { window.removeEventListener('nv-site', onSite); window.removeEventListener('nv-go', onGo); };
+  }, [nav]);
   useEffect(() => {
     if (m) { setPid(m[1]); try { localStorage.setItem(LAST, m[1]); } catch { /* ignore */ } }
     else if (/^\/($|my-actions|dashboard|recycle-bin|support)/.test(loc.pathname)) setPid('');
@@ -136,21 +146,22 @@ export default function Layout() {
     { label: 'People', icon: '☺', onClick: () => nav('/directory') },
     ...(can(user.role, 'admin') ? [{ label: 'Admin', icon: '⚙', onClick: () => nav('/admin') }] : []),
   ];
-  // Novade account menu: current account, My Account, Add another account, Switch Account, Other Accounts, Signout
-  const others = (accs?.accounts || []).filter((a) => a.id !== accs?.current?.id);
+  // account menu: just me — sites are chosen with the project selector
   const accountMenu = [
-    { header: true, label: accs?.current ? `${accs.current.name} · ${accs.current.email || user.email || ''}` : user.email || user.name || '' },
+    { header: true, label: `${user.name || ''}${user.email ? ` · ${user.email}` : ''}` },
     { label: 'My Account', icon: '👤', onClick: () => nav('/account') },
-    ...(accs?.canAddAccount ? [{ label: 'Add another account', icon: '👥', onClick: () => nav('/account/switch?add=1') }] : []),
-    { label: 'Switch Account', icon: '⇄', onClick: () => nav('/account/switch') },
-    ...(others.length ? [{ header: true, label: 'Other Accounts' }, ...others.map((a) => ({ label: a.email || a.name, title: a.name, onClick: () => switchAccount(a.id) }))] : []),
-    { header: true, label: '' },
+    ...(user.role === 'admin' ? [{ label: 'Manage Users', icon: '👥', onClick: () => nav('/account/users') }] : []),
     { label: 'Change password', icon: '🔑', onClick: () => nav('/change-password') },
     { label: 'Signout', icon: '⎋', onClick: () => { session.clear(); account.set(''); nav('/login'); } },
   ];
   // Novade switchProjectPopup: every project, then "All Projects" (home dashboard)
-  const projectSwitch = [...projects.map((p) => ({ label: p.name, onClick: () => nav(`/p/${p.project_id}`) })),
-    { header: true, label: '' }, { label: 'All Projects', onClick: () => nav('/dashboard') }];
+  // every project of every site, grouped by site; a project of another site opens that site
+  const projectSwitch = sites.length > 1
+    ? [...sites.flatMap((st) => (st.projects.length ? [{ header: true, label: st.name },
+        ...st.projects.map((p) => ({ label: p.name, onClick: () => (st.current ? nav(`/p/${p.project_id}`) : switchAccount(st.id, `/p/${p.project_id}`)) }))] : [])),
+       { header: true, label: '' }, { label: 'All Projects', onClick: () => nav('/') }]
+    : [...projects.map((p) => ({ label: p.name, onClick: () => nav(`/p/${p.project_id}`) })),
+       { header: true, label: '' }, { label: 'All Projects', onClick: () => nav('/dashboard') }];
   const moreMenu = [
     ...(chrome.more || []),
     { label: 'Print', icon: '🖶', onClick: () => window.print() },
@@ -202,11 +213,10 @@ export default function Layout() {
         {loc.pathname.startsWith('/account') ? (
           <>
             {item('/account', 'My Account', '👤', { exact: true })}
-            {item('/account/switch', 'Switch Account', '⇄')}
             {user.role === 'admin' && item('/account/users', 'Manage Users', '👥')}
             <div className="nv-sep" />
             <div className="nv-group">VERSION {APP_VERSION}</div>
-            {accs?.current && <div className="nv-group" style={{ textTransform: 'none' }}>{accs.current.name}</div>}
+            {accs?.current && <div className="nv-group" style={{ textTransform: 'none' }}>Site: {accs.current.name}</div>}
           </>
         ) : pid ? (
           <>

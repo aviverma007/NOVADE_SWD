@@ -5,12 +5,12 @@ import { qMain, MAIN_DB, withDb } from './db.js';
 import { migrateDb } from './migrate.js';
 
 const SEED = [   // the accounts in SmartWorldDevelopers' Novade (Switch Account)
-  { code: 'swd', name: 'SmartWorldDevelopers', email: 'ranjit.sarkar@smartworlddevelopers.com', main: 1 },
-  { code: 'swd2', name: 'swd2', email: 'swd2.ranjit.sarkar@smartworlddevelopers.com' },
-  { code: 'swd3', name: 'swd3', email: 'swd3.ranjit.sarkar@smartworlddevelopers.com' },
-  { code: 'swd4', name: 'swd4', email: 'swd4.ranjit.sarkar@smartworlddevelopers.com' },
-  { code: 'swd5', name: 'swd5', email: 'swd5.ranjit.sarkar@smartworlddevelopers.com' },
-  { code: 'swd6', name: 'swd6', email: 'swd6.ranjit.sarkar@smartworlddevelopers.com' },
+  { code: 'swd', name: 'Gems', email: null, main: 1 },
+  { code: 'swd2', name: 'One DXP', email: null },
+  { code: 'swd3', name: 'The Edition', email: null },
+  { code: 'swd4', name: 'Orchard', email: null },
+  { code: 'swd5', name: 'Sky Arc', email: null },
+  { code: 'swd6', name: 'Trump Tower', email: null },
 ];
 export const dbNameFor = (code) => `${MAIN_DB}_${String(code).toUpperCase().replace(/[^A-Z0-9]/g, '')}`;
 
@@ -35,7 +35,12 @@ export async function setupAccounts() {
     await qMain(`INSERT INTO nv.user_accounts(user_id, account_id, role, company_id, person_id, is_active)
       SELECT u.id, a.id, u.role, u.company_id, u.person_id, u.is_active FROM nv.app_users u CROSS JOIN nv.accounts a
       WHERE a.is_main=1 AND NOT EXISTS (SELECT 1 FROM nv.user_accounts x WHERE x.user_id=u.id AND x.account_id=a.id)`);
-    console.log('Accounts created: SmartWorldDevelopers (current data), swd2, swd3, swd4, swd5, swd6');
+    console.log('Sites created: Gems (current data), One DXP, The Edition, Orchard, Sky Arc, Trump Tower');
+  }
+  // sites are named after their projects (they were first created with Novade's login names swd2 … swd6)
+  for (const a of SEED) {
+    await qMain(`UPDATE nv.accounts SET name=@n, email=NULL WHERE code=@c AND (name=code OR name='SmartWorldDevelopers' OR email LIKE '%ranjit.sarkar%')`,
+      { c: a.code, n: a.name });
   }
   // upgrade every account database that already exists
   const accs = await qMain(`SELECT * FROM nv.accounts WHERE is_main=0 AND is_active=1`);

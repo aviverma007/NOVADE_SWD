@@ -20,11 +20,10 @@ export function MyAccount() {
       <table className="fv-table" style={{ maxWidth: 720 }}><tbody>
         <tr><td className="l">Name</td><td>{data.user.name}</td></tr>
         <tr><td className="l">Email</td><td>{data.user.email}</td></tr>
-        <tr><td className="l">Role in this account</td><td>{ROLE_LABEL[data.user.role] || data.user.role}</td></tr>
+        <tr><td className="l">Role</td><td>{ROLE_LABEL[data.user.role] || data.user.role}</td></tr>
         <tr><td className="l">Last sign-in</td><td>{fmtDate(data.user.last_login_at, true)}</td></tr>
-        <tr className="fv-sec"><td colSpan={2}>Account</td></tr>
-        <tr><td className="l">Account</td><td>{data.account.name}</td></tr>
-        <tr><td className="l">Account email</td><td>{data.account.email}</td></tr>
+        <tr className="fv-sec"><td colSpan={2}>Current site</td></tr>
+        <tr><td className="l">Site</td><td>{data.account.name}</td></tr>
         <tr><td className="l">Projects</td><td>{n(data.counts.projects)}</td></tr>
         <tr><td className="l">Forms</td><td>{n(data.counts.forms)}</td></tr>
         <tr><td className="l">Defects</td><td>{n(data.counts.defects)}</td></tr>
@@ -34,7 +33,6 @@ export function MyAccount() {
       </tbody></table>
       <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
         <button className="btn" onClick={() => nav('/change-password')}>Change password</button>
-        <button className="btn" onClick={() => nav('/account/switch')}>Switch Account</button>
       </div>
     </>
   );
@@ -53,7 +51,7 @@ export function SwitchAccount() {
       <div className="acc-current">Signed in to <b>{data.current.name}</b> · {data.current.email}</div>
       <div className="acc-grid">
         {others.map((a) => (
-          <button key={a.id} className="acc-card" onClick={() => switchAccount(a.id)}>
+          <button key={a.id} className="acc-card" onClick={() => switchAccount(a.id, '/')}>
             <span className="ico">👤</span>
             <span><b>{a.name}</b><br />{a.email}</span>
           </button>))}
@@ -90,7 +88,7 @@ export function ManageUsers() {
       {msg && <div className="alert error">{msg}</div>}
       <NvTable rows={data.users} pager={false} defaultSort="name:asc" columns={[
         { key: 'name', label: 'Name' }, { key: 'email', label: 'Email' },
-        { key: 'role', label: 'Role', render: (u) => (u.via_main_admin ? 'Administrator (main account)' : (
+        { key: 'role', label: 'Role', render: (u) => (u.via_main_admin ? 'Administrator (all sites)' : (
           <select value={u.role} onClick={(e) => e.stopPropagation()} onChange={(e) => save(u, { role: e.target.value })}>
             {data.roles.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select>)), csv: (u) => u.role },
         { key: 'company', label: 'Company', render: (u) => (u.via_main_admin ? '' : (

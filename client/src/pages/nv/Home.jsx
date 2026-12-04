@@ -1,21 +1,50 @@
 /* Home level: Projects · My Actions · Dashboard · Recycle Bin · Support (same tabs/columns as Novade) */
-import { account } from '../../api.js';
-import { useState } from 'react';
+import { account, switchAccount } from '../../api.js';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { usePageChrome , useGlobalSearch, matchesQ } from '../../chrome.jsx';
 import { useApi } from '../../hooks.js';
 import NvTable, { d8t, exportCsv } from '../../components/NvTable.jsx';
 
 export function HomeProjects() {
-  const nav = useNavigate();
-  const { data } = useApi('/projects');
+  const sites = useApi('/accounts/projects').data;
+  const [site, setSite] = useState(account.id);
   usePageChrome({ back: false }, []);
+  useEffect(() => {   // the 💼 menu can open another site too
+    const h = (e) => setSite(e.detail);
+    window.addEventListener('nv-site', h);
+    return () => window.removeEventListener('nv-site', h);
+  }, []);
+  const cur = sites?.find((x) => String(x.id) === String(site)) || sites?.find((x) => x.current);
+  const pick = (id) => { if (String(id) === String(cur?.id)) return; setSite(String(id)); switchAccount(id); };
   return (
     <>
-      <div className="nv-title" style={{ fontSize: 28 }}>Welcome To Quality</div>
-      <div className="muted" style={{ marginBottom: 18 }}>Select a Project to Access Information</div>
+      <div className="home-head">
+        <div>
+          <div className="nv-title" style={{ fontSize: 28 }}>Welcome To Quality</div>
+          <div className="muted">Select a Project to Access Information</div>
+        </div>
+        {sites && sites.length > 1 && (
+          <label className="site-pick">
+            <span>Projects of</span>
+            <select value={cur?.id || ''} onChange={(e) => pick(e.target.value)}>
+              {sites.map((x) => <option key={x.id} value={x.id}>{x.name}{x.projects?.length ? ` (${x.projects.length})` : ''}</option>)}
+            </select>
+          </label>
+        )}
+      </div>
+      <ProjectTiles key={site || 'main'} />
+    </>
+  );
+}
+
+function ProjectTiles() {
+  const nav = useNavigate();
+  const { data } = useApi('/projects');
+  return (
+    <>
       {!data && <div className="proj-tiles">{[0, 1, 2].map((k) => <div key={k} className="proj-tile skel-tile"><div className="proj-img skel" /><div className="proj-name"><span className="skel" style={{ width: '60%' }} /></div></div>)}</div>}
-      {data && !data.length && <div className="nv-empty">No projects in this account yet. Its Novade data is loaded with the importer (see README → Accounts).</div>}
+      {data && !data.length && <div className="nv-empty">No projects on this site yet. Its Novade data is loaded with the importer (see README → Accounts).</div>}
       <div className="proj-tiles">
         {(data?.some((p) => p.forms_total > 0) ? data.filter((p) => p.forms_total > 0) : data || []).map((p, i) => (
           <div key={p.project_id} className="proj-tile" style={{ animationDelay: `${i * 60}ms` }} onClick={() => nav(`/p/${p.project_id}`)}>

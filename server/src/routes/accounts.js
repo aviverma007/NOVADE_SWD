@@ -2,7 +2,7 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import fs from 'node:fs';
-import { q, qMain } from '../db.js';
+import { q, qMain, qOn } from '../db.js';
 import { audit, ROLES } from '../auth.js';
 import { userAccounts, ensureAccountDb, dbNameFor, forgetUser } from '../accounts.js';
 
@@ -21,6 +21,25 @@ r.get('/accounts', wrap(async (req, res) => {
   const accs = await userAccounts(req.user);
   res.json({ current: pub(req.account), accounts: accs.map(pub), me: { id: req.user.id, name: req.user.name, email: req.user.email, role: req.user.role },
     canAddAccount: await isMainAdmin(req.user) });
+}));
+
+/* every site this user can open with its projects: the project selector on Welcome To Quality and the 💼 menu */
+r.get('/accounts/projects', wrap(async (req, res) => {
+  const accs = await userAccounts(req.user);
+  const out = [];
+  for (const a of accs) {
+    let projects = [];
+    try {
+      const [x] = await qMain('SELECT DB_ID(@d) AS id', { d: a.db_name });
+      if (x.id) {
+        projects = await qOn(a.db_name, `SELECT p.id AS project_id, p.name FROM nv.projects p
+          WHERE EXISTS (SELECT 1 FROM nv.forms f WHERE f.project_id=p.id) OR EXISTS (SELECT 1 FROM nv.units u WHERE u.project_id=p.id)
+          ORDER BY p.name`);
+      }
+    } catch { /* site not reachable: listed without projects */ }
+    out.push({ id: a.id, name: a.name, is_main: !!a.is_main, current: a.id === req.account.id, projects });
+  }
+  res.json(out);
 }));
 
 /* My Account: who I am, the current account, version and storage */
