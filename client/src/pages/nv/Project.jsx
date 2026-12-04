@@ -3,7 +3,7 @@ import { NvWait } from '../../components/ui.jsx';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Bar, BarChart, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid, Legend, Line, LineChart } from 'recharts';
-import { usePageChrome } from '../../chrome.jsx';
+import { usePageChrome , useGlobalSearch, matchesQ } from '../../chrome.jsx';
 import { useApi, useDebounced } from '../../hooks.js';
 import { api, n, qs, session, can } from '../../api.js';
 import { downloadXlsx, pickSheet } from '../../components/excel.js';
@@ -511,10 +511,13 @@ export function FormTypes() {
   const { pid } = useParams();
   const nav = useNavigate();
   const [pg, setPg] = useState(1);
-  const { data } = useApi(`/projects/${pid}/form-types`, [pid]);
+  const { data: all } = useApi(`/projects/${pid}/form-types`, [pid]);
+  const [gq] = useGlobalSearch();
+  const data = useMemo(() => all?.filter((r) => matchesQ(gq, r.type)), [all, gq]);
+  useEffect(() => { setPg(1); }, [gq]);
   const cols = [{ key: 'type', label: 'Type' }, { key: 'draft', label: 'Draft', align: 'r' }, { key: 'in_progress', label: 'In Progress', align: 'r' }, { key: 'closed', label: 'Closed', align: 'r' }, { key: 'rejected', label: 'Rejected', align: 'r' }];
   usePageChrome({ onExport: () => exportCsv('form_types', cols, data || []) }, [data]);
-  return <><Cap pid={pid} /><div className="nv-title">Form Types</div><NvTable columns={cols} rows={data?.slice((pg - 1) * 100, pg * 100)} total={data?.length} page={pg} onPage={setPg} onRow={(r) => nav(`/p/${pid}/forms?template=${r.id}`)} /></>;
+  return <><Cap pid={pid} /><div className="nv-title">Form Types</div><NvTable columns={cols} rows={data?.slice((pg - 1) * 100, pg * 100)} total={data?.length} page={pg} onPage={setPg} globalSearch={false} onRow={(r) => nav(`/p/${pid}/forms?template=${r.id}`)} /></>;
 }
 
 export function Files() {

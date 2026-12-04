@@ -6,10 +6,16 @@ const Ctx = createContext(null);
 
 export function ChromeProvider({ children }) {
   const [chrome, setChrome] = useState({});
-  return <Ctx.Provider value={{ chrome, setChrome }}>{children}</Ctx.Provider>;
+  const [globalQ, setGlobalQ] = useState('');
+  return <Ctx.Provider value={{ chrome, setChrome, globalQ, setGlobalQ }}>{children}</Ctx.Provider>;
 }
 
 export const useChromeState = () => useContext(Ctx).chrome;
+/* top search box on screens that have no search of their own: filters the tables on the page (Novade behaviour) */
+export function useGlobalSearch() { const c = useContext(Ctx); return c ? [c.globalQ, c.setGlobalQ] : ['', () => {}]; }
+export const matchesQ = (q, ...vals) => { const t = String(q || '').trim().toLowerCase(); if (!t) return true;
+  const hay = vals.map((v) => (v && typeof v === 'object' ? Object.values(v).join(' ') : String(v ?? ''))).join(' ').toLowerCase();
+  return t.split(/\s+/).every((w) => hay.includes(w)); };
 
 /**
  * usePageChrome({

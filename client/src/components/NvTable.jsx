@@ -1,4 +1,5 @@
 import { downloadXlsx } from './excel.js';
+import { useGlobalSearch, matchesQ } from '../chrome.jsx';
 import { useLastApiError } from '../hooks.js';
 /* Novade-style list: right-aligned "1-100 of N [page ▾] ›" + "⋯" table menu
    (Export Excel · Copy table · Change table width · Reset sorting · Unfreeze top row · Columns display). */
@@ -71,8 +72,9 @@ function TableMenu({ columns, rows, hidden, setHidden, wide, setWide, frozen, se
 }
 
 export default function NvTable({ columns, rows, total, page = 1, onPage, onRow, sort, onSort, footer, empty = 'No Data', rowKey = 'id', error,
-  select, selected = [], onSelect, rowColor, customColor, title, pager = true, defaultSort = null, extraCount = 0 }) {
+  select, selected = [], onSelect, rowColor, customColor, title, pager = true, defaultSort = null, extraCount = 0, globalSearch = true }) {
   const lastErr = useLastApiError();
+  const [gq] = useGlobalSearch();
   const [hidden, setHidden] = useState([]);
   const [wide, setWide] = useState(true);
   const [frozen, setFrozen] = useState(true);
@@ -81,11 +83,11 @@ export default function NvTable({ columns, rows, total, page = 1, onPage, onRow,
   // client-side sorting when the page gives no server sort handler
   const curSort = onSort ? sort : localSort;
   const doSort = onSort || setLocalSort;
-  let shown = rows;
-  if (!onSort && localSort && rows) {
+  let shown = globalSearch && gq && rows ? rows.filter((r) => matchesQ(gq, ...columns.map((c) => cellText(c, r)))) : rows;
+  if (!onSort && localSort && shown) {
     const [k, dir] = localSort.split(':');
     const c = columns.find((x) => x.key === k);
-    shown = [...rows].sort((a, b) => {
+    shown = [...shown].sort((a, b) => {
       const va = c?.sortValue ? c.sortValue(a) : a[k]; const vb = c?.sortValue ? c.sortValue(b) : b[k];
       const r = (va ?? '') > (vb ?? '') ? 1 : (va ?? '') < (vb ?? '') ? -1 : 0;
       return dir === 'desc' ? -r : r;

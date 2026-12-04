@@ -467,3 +467,4 @@ a.chip:hover { text-decoration: none; background: #eef1f6; }
 .dd-ind.on { background: #2768AF; color: #fff; } .dd-ind.on .t { color: #fff; }
 .dd-img img { max-width: 120px; max-height: 90px; }
 .dd-legend { display: flex; gap: 16px; font-size: 12px; margin-bottom: 8px; } .dd-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 5px; vertical-align: -2px; }
+.nv-search { position: relative; } .nv-search .srch-x { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); border: 0; background: transparent; color: #aab; cursor: pointer; }

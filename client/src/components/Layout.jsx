@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useRef, useState } from 'react';
 import { api, session, can } from '../api.js';
-import { useChromeState } from '../chrome.jsx';
+import { useChromeState, useGlobalSearch } from '../chrome.jsx';
 
 /* Same placement as Novade:
    top bar  = [apps][logo] | ← back · project switch · ＋ · filter · export · ⋮ | search | account
@@ -44,7 +44,9 @@ export default function Layout() {
     window.addEventListener('api-error', h);
     return () => window.removeEventListener('api-error', h);
   }, []);
+  const [gq, setGq] = useGlobalSearch();
   useEffect(() => { setApiErr(null); setFpOpen(false); }, [loc.pathname, loc.search]);
+  useEffect(() => { setGq(''); }, [loc.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
   const m = loc.pathname.match(/^\/p\/([^/]+)/);
   const [pid, setPid] = useState(m ? m[1] : '');
 
@@ -116,8 +118,10 @@ export default function Layout() {
         </div>
         <div className="nv-search">
           <span>🔍</span>
-          <input placeholder={chrome.search?.placeholder || 'Search'} value={chrome.search?.value ?? ''}
-            onChange={(e) => chrome.search?.onChange?.(e.target.value)} disabled={!chrome.search} />
+          {chrome.search
+            ? <input placeholder={chrome.search.placeholder || 'Search'} value={chrome.search.value ?? ''} onChange={(e) => chrome.search.onChange?.(e.target.value)} />
+            : <input placeholder="Search" value={gq} onChange={(e) => setGq(e.target.value)} />}
+          {(chrome.search ? chrome.search.value : gq) && <button className="srch-x" title="Clear" onClick={() => (chrome.search ? chrome.search.onChange?.('') : setGq(''))}>✕</button>}
         </div>
         <div className="nv-right">
           <button className="tb-btn avatar-btn" title="Account" onClick={(e) => open(e, accountMenu)}>{(user.name || '?').slice(0, 1).toUpperCase()}</button>

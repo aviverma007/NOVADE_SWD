@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useApi } from '../../hooks.js';
+import { useGlobalSearch, matchesQ } from '../../chrome.jsx';
 import NvTable, { d8, d8t } from '../../components/NvTable.jsx';
 import { NvWait } from '../../components/ui.jsx';
 import { downloadXlsx } from '../../components/excel.js';
@@ -42,6 +43,7 @@ function Section({ s, nav }) {
   const [flt, setFlt] = useState({});
   const [pg, setPg] = useState(1);
   const [ind, setInd] = useState(null);
+  const [gq] = useGlobalSearch();
   const filterVal = (r, x) => (x.pattern === 'linkedfield' ? r.v[x.index] : r.cust?.[x.i]);
   const filterFormat = (x) => (x.pattern === 'linkedfield' ? s.fields[x.index]?.format : 'text');
   const options = useMemo(() => Object.fromEntries(s.filters.filter((x) => !x.range).map((x) => {
@@ -55,8 +57,8 @@ function Section({ s, nav }) {
     if (x.range) { const t = Number(v) || 0; if (f.from && (!t || t < new Date(f.from).getTime())) return false; if (f.to && (!t || t >= new Date(f.to).getTime() + 86400000)) return false; return true; }
     if (!f.length) return true;
     const k = textKey(v, filterFormat(x)); return x.multi ? k.split(', ').some((y) => f.includes(y)) : f.includes(k);
-  }) && (ind === null || s.indicators[ind].pattern === 'nbrows' || parseFloat(r.ind[ind]))), [s, flt, ind]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { setPg(1); }, [flt, ind]);
+  }) && (ind === null || s.indicators[ind].pattern === 'nbrows' || parseFloat(r.ind[ind])) && matchesQ(gq, ...r.v.map((v, i) => fmt(v, s.fields[i]?.format)))), [s, flt, ind, gq]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setPg(1); }, [flt, ind, gq]);
   const indVal = (x, i) => {
     let tot = 0; let n = 0;
     rows.forEach((r) => { const v = parseFloat(r.ind[i]); if (!Number.isNaN(v)) { tot += v; n++; } });
@@ -94,7 +96,7 @@ function Section({ s, nav }) {
           <div className="t">{x.label}</div><b>{indVal(x, i)}</b></div>))}</div>}
       {s.charts.map((c, ci) => <BoardChart key={ci} c={c} s={s} rows={rows} />)}
       {!s.hideTable && <NvTable columns={cols} rows={rows.slice((pg - 1) * 100, pg * 100)} total={rows.length} page={pg} onPage={setPg}
-        rowColor={(r) => (r.color ? 'custom' : null)} customColor={(r) => r.color} footer={total} empty="No Data"
+        globalSearch={false} rowColor={(r) => (r.color ? 'custom' : null)} customColor={(r) => r.color} footer={total} empty="No Data"
         onRow={(r) => (r.archived ? window.alert('This form is archived.') : nav(`/forms/${r.id}`))} title={s.label} />}
     </div>
   );

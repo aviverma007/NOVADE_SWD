@@ -1,7 +1,7 @@
 /* Home level: Projects · My Actions · Dashboard · Recycle Bin · Support (same tabs/columns as Novade) */
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { usePageChrome } from '../../chrome.jsx';
+import { usePageChrome , useGlobalSearch, matchesQ } from '../../chrome.jsx';
 import { useApi } from '../../hooks.js';
 import NvTable, { d8t, exportCsv } from '../../components/NvTable.jsx';
 
@@ -67,11 +67,12 @@ export function HomeDashboard() {
   const titles = { cases: 'Cases', defects: 'Defects', assignee: 'Assignees', user: 'Defects By Users', type: 'Defects by Type', date: 'Activity', forms: 'All Forms' };
   usePageChrome({ back: false, tabs: DASH_TABS, tab, onTab: (t) => { setTab(t); setPg(1); },
     onExport: cols[tab] && data?.rows ? () => exportCsv(`dashboard_${tab}`, cols[tab], data.rows) : null }, [tab, data]);
-  const rows = data?.rows;
+  const [gq] = useGlobalSearch();
+  const rows = data?.rows?.filter((r) => matchesQ(gq, ...Object.values(r)));
   return (
     <>
       <div className="nv-title">{titles[tab]}</div>
-      {cols[tab] && <NvTable columns={cols[tab]} rows={tab === 'assignee' ? rows?.slice((pg - 1) * 100, pg * 100) : rows} total={rows?.length} page={pg} onPage={setPg}
+      {cols[tab] && <NvTable columns={cols[tab]} rows={tab === 'assignee' ? rows?.slice((pg - 1) * 100, pg * 100) : rows} total={rows?.length} page={pg} onPage={setPg} globalSearch={false}
         rowKey={tab === 'assignee' ? 'assignee' : 'project_id'} onRow={tab === 'assignee' ? null : (r) => nav(`/p/${r.project_id}`)}
         footer={tab === 'forms' ? ['', '', '', '', '', '', '', '', '', 'Total', data?.total ?? ''] : tab === 'cases' || tab === 'defects' ? [`Total nb of ${tab}`, '', '', '', '', '', '', tab === 'defects' ? '' : (rows || []).reduce((s, x) => s + x.total, 0), ...(tab === 'defects' ? [(rows || []).reduce((s, x) => s + x.total, 0)] : [])] : null} />}
       {tab === 'forms' && data?.mandatory?.length > 0 && <>
