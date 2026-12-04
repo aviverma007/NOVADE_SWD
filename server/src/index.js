@@ -17,7 +17,7 @@ import novadeRoutes from './routes/novade.js';
 import qualityRoutes from './routes/quality.js';
 import { startMailer } from './mail.js';
 import accountRoutes from './routes/accounts.js';
-import { setupAccounts, accountContext } from './accounts.js';
+import { setupAccounts, accountContext, projectGuard } from './accounts.js';
 import { qMain, qOn, MAIN_DB } from './db.js';
 
 const app = express();
@@ -38,7 +38,7 @@ app.get('/api/public/project-cover/:pid', async (req, res) => {
   } catch { res.status(404).end(); }
 });
 // every other API call: signed-in user, run on the database of the chosen Novade account
-app.use('/api', requireAuth, accountContext, apiCache);
+app.use('/api', requireAuth, accountContext, projectGuard, apiCache);
 app.use('/api', accountRoutes);
 app.use('/api', projectRoutes);
 app.use('/api', formRoutes);

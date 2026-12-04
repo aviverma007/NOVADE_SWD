@@ -37,6 +37,9 @@ r.get('/accounts/projects', wrap(async (req, res) => {
           ORDER BY p.name`);
       }
     } catch { /* site not reachable: listed without projects */ }
+    let allowed = null;
+    try { const l = a.projects_json ? JSON.parse(a.projects_json) : null; if (Array.isArray(l)) allowed = new Set(l.map(String)); } catch { /* all */ }
+    if (allowed) projects = projects.filter((p) => allowed.has(String(p.project_id)));
     out.push({ id: a.id, name: a.name, is_main: !!a.is_main, current: a.id === req.account.id, projects });
   }
   res.json(out);
@@ -83,7 +86,7 @@ r.get('/accounts/users', wrap(async (req, res) => {
   const acc = req.account;
   const rows = await qMain(`
     SELECT u.id, u.email, u.name, u.last_login_at, u.must_change_password, u.is_active AS login_active,
-           ua.role, ua.company_id, ua.person_id, ISNULL(ua.is_active, 1) AS is_active, CASE WHEN ua.user_id IS NULL THEN 1 ELSE 0 END AS via_main_admin
+           ua.role, ua.company_id, ua.person_id, ISNULL(ua.is_active, 1) AS is_active, ua.projects_json, CASE WHEN ua.user_id IS NULL THEN 1 ELSE 0 END AS via_main_admin
       FROM nv.app_users u
       LEFT JOIN nv.user_accounts ua ON ua.user_id=u.id AND ua.account_id=@a
      WHERE ua.user_id IS NOT NULL OR (@main=0 AND EXISTS (SELECT 1 FROM nv.user_accounts m JOIN nv.accounts x ON x.id=m.account_id
@@ -91,14 +94,18 @@ r.get('/accounts/users', wrap(async (req, res) => {
      ORDER BY u.name`, { a: acc.id, main: acc.is_main ? 1 : 0 });
   const companies = await q('SELECT id, name FROM nv.companies ORDER BY name');
   const people = await q(`SELECT id, name, email, company_id FROM nv.people WHERE ISNULL(delisted,0)=0 ORDER BY name`);
+  const projects = await q(`SELECT p.id, p.name FROM nv.projects p
+    WHERE EXISTS (SELECT 1 FROM nv.forms f WHERE f.project_id=p.id) OR EXISTS (SELECT 1 FROM nv.units u WHERE u.project_id=p.id) ORDER BY p.name`);
   const cmap = Object.fromEntries(companies.map((c) => [c.id, c.name]));
-  res.json({ account: pub(acc), roles: ROLES, companies, people,
-    users: rows.map((u) => ({ ...u, role: u.role || 'admin', company: cmap[u.company_id] || '' })) });
+  const plist = (j) => { try { const l = j ? JSON.parse(j) : null; return Array.isArray(l) ? l.map(String) : null; } catch { return null; } };
+  res.json({ account: pub(acc), roles: ROLES, companies, people, projects,
+    users: rows.map(({ projects_json: pj, ...u }) => ({ ...u, role: u.role || 'admin', company: cmap[u.company_id] || '', projects: plist(pj) })) });
 }));
 r.post('/accounts/users', wrap(async (req, res) => {
   needAdmin(req);
-  const { email, name, password, role = 'viewer', company_id = null } = req.body || {};
+  const { email, name, password, role = 'viewer', company_id = null, projects = null } = req.body || {};
   if (!email) throw httpErr(400, 'Enter the e-mail');
+  const pj = Array.isArray(projects) ? JSON.stringify(projects.map(String)) : null;
   if (!ROLES.includes(role)) throw httpErr(400, 'Invalid role');
   let [u] = await qMain('SELECT id FROM nv.app_users WHERE LOWER(email)=LOWER(@e)', { e: email });
   if (!u) {
@@ -108,24 +115,27 @@ r.post('/accounts/users', wrap(async (req, res) => {
   }
   const [person] = await q('SELECT TOP 1 id, company_id FROM nv.people WHERE LOWER(email)=LOWER(@e)', { e: email });
   await qMain(`MERGE nv.user_accounts AS t USING (SELECT @u AS user_id, @a AS account_id) AS s ON t.user_id=s.user_id AND t.account_id=s.account_id
-    WHEN MATCHED THEN UPDATE SET role=@r, company_id=@c, person_id=@p, is_active=1
-    WHEN NOT MATCHED THEN INSERT(user_id, account_id, role, company_id, person_id) VALUES (@u, @a, @r, @c, @p);`,
-  { u: u.id, a: req.account.id, r: role, c: company_id || person?.company_id || null, p: person?.id || null });
+    WHEN MATCHED THEN UPDATE SET role=@r, company_id=@c, person_id=@p, is_active=1, projects_json=@pj
+    WHEN NOT MATCHED THEN INSERT(user_id, account_id, role, company_id, person_id, projects_json) VALUES (@u, @a, @r, @c, @p, @pj);`,
+  { u: u.id, a: req.account.id, r: role, c: company_id || person?.company_id || null, p: person?.id || null, pj });
   forgetUser(u.id);
   await audit(req, 'account.user.add', 'app_user', u.id, { account: req.account.code, role });
   res.status(201).json({ id: u.id });
 }));
 r.put('/accounts/users/:uid', wrap(async (req, res) => {
   needAdmin(req);
-  const uid = Number(req.params.uid); const { role, company_id, is_active } = req.body || {};
+  const uid = Number(req.params.uid); const { role, company_id, is_active, projects } = req.body || {};
+  const pset = projects !== undefined ? 1 : 0;
+  const pj = Array.isArray(projects) ? JSON.stringify(projects.map(String)) : null;
   if (role !== undefined && !ROLES.includes(role)) throw httpErr(400, 'Invalid role');
   await qMain(`MERGE nv.user_accounts AS t USING (SELECT @u AS user_id, @a AS account_id) AS s ON t.user_id=s.user_id AND t.account_id=s.account_id
-    WHEN MATCHED THEN UPDATE SET role=COALESCE(@r, role), company_id=CASE WHEN @cset=1 THEN @c ELSE company_id END, is_active=COALESCE(@act, is_active)
-    WHEN NOT MATCHED THEN INSERT(user_id, account_id, role, company_id, is_active) VALUES (@u, @a, COALESCE(@r,'viewer'), @c, COALESCE(@act,1));`,
-  { u: uid, a: req.account.id, r: role ?? null, c: company_id || null, cset: company_id !== undefined ? 1 : 0, act: is_active === undefined ? null : (is_active ? 1 : 0) });
+    WHEN MATCHED THEN UPDATE SET role=COALESCE(@r, role), company_id=CASE WHEN @cset=1 THEN @c ELSE company_id END, is_active=COALESCE(@act, is_active),
+      projects_json=CASE WHEN @pset=1 THEN @pj ELSE projects_json END
+    WHEN NOT MATCHED THEN INSERT(user_id, account_id, role, company_id, is_active, projects_json) VALUES (@u, @a, COALESCE(@r,'viewer'), @c, COALESCE(@act,1), @pj);`,
+  { u: uid, a: req.account.id, r: role ?? null, c: company_id || null, cset: company_id !== undefined ? 1 : 0, act: is_active === undefined ? null : (is_active ? 1 : 0), pset, pj });
   if (req.account.is_main && role) await qMain('UPDATE nv.app_users SET role=@r WHERE id=@u', { u: uid, r: role });
   forgetUser(uid);
-  await audit(req, 'account.user.update', 'app_user', uid, { account: req.account.code, role, company_id, is_active });
+  await audit(req, 'account.user.update', 'app_user', uid, { account: req.account.code, role, company_id, is_active, projects });
   res.json({ ok: true });
 }));
 r.delete('/accounts/users/:uid', wrap(async (req, res) => {

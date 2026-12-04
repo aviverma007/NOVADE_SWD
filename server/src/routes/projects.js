@@ -32,8 +32,9 @@ const kpiSql = (where = '') => `
    ${where ? 'WHERE p.id=@id' : ''}
    ORDER BY ISNULL(fk.total, 0) DESC`;
 
-r.get('/projects', wrap(async (_req, res) => {
-  res.json(await q(kpiSql()));
+r.get('/projects', wrap(async (req, res) => {
+  const rows = await q(kpiSql());
+  res.json(req.allowedProjects ? rows.filter((p) => req.allowedProjects.has(String(p.project_id))) : rows);
 }));
 
 r.get('/projects/:id', wrap(async (req, res) => {

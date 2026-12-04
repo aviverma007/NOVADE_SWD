@@ -23,7 +23,8 @@ export async function setupAccounts() {
     IF OBJECT_ID('nv.user_accounts') IS NULL CREATE TABLE nv.user_accounts (
       user_id INT NOT NULL, account_id INT NOT NULL, role NVARCHAR(20) NOT NULL DEFAULT 'viewer', company_id NVARCHAR(40) NULL,
       person_id NVARCHAR(40) NULL, is_active BIT NOT NULL DEFAULT 1, created_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
-      PRIMARY KEY (user_id, account_id));`);
+      PRIMARY KEY (user_id, account_id));
+    IF COL_LENGTH('nv.user_accounts', 'projects_json') IS NULL ALTER TABLE nv.user_accounts ADD projects_json NVARCHAR(MAX) NULL;`);
   const [{ n }] = await qMain('SELECT COUNT(*) AS n FROM nv.accounts');
   if (!n) {
     let rank = 0;
@@ -80,7 +81,8 @@ export async function userAccounts(user) {
     SELECT a.id, a.code, a.name, a.email, a.db_name, a.is_main, a.rank_no,
            COALESCE(ua.role, CASE WHEN sa.role='admin' THEN 'admin' END) AS role,
            COALESCE(ua.company_id, CASE WHEN a.is_main=1 THEN u.company_id END) AS company_id,
-           COALESCE(ua.person_id, CASE WHEN a.is_main=1 THEN u.person_id END) AS person_id
+           COALESCE(ua.person_id, CASE WHEN a.is_main=1 THEN u.person_id END) AS person_id,
+           CASE WHEN sa.user_id IS NOT NULL OR ua.role='admin' THEN NULL ELSE ua.projects_json END AS projects_json
       FROM nv.accounts a
       JOIN nv.app_users u ON u.id=@uid
       LEFT JOIN nv.user_accounts ua ON ua.account_id=a.id AND ua.user_id=u.id AND ua.is_active=1
@@ -102,7 +104,35 @@ export async function accountContext(req, res, next) {
     if (!acc) return res.status(403).json({ error: 'Your user has no access to any account' });
     await ensureAccountDb(acc);
     req.account = acc;
+    // project rights: NULL = every project of the site; otherwise only the listed projects
+    let allowed = null;
+    try { const l = acc.projects_json ? JSON.parse(acc.projects_json) : null; if (Array.isArray(l)) allowed = new Set(l.map(String)); } catch { allowed = null; }
+    req.allowedProjects = allowed;
     req.user = { ...req.user, role: acc.role, company_id: acc.company_id || null, person_id: acc.person_id || null };
     withDb(acc.db_name, next);
+  } catch (e) { next(e); }
+}
+
+/* Express middleware: a user limited to some projects cannot open the others (URLs with a project or a record of one) */
+const RECORD = { units: 'nv.units', forms: 'nv.forms', defects: 'nv.defects', cases: 'nv.cases' };
+export async function projectGuard(req, res, next) {
+  const allowed = req.allowedProjects;
+  if (!allowed) return next();
+  try {
+    const deny = () => res.status(403).json({ error: 'You do not have access to this project' });
+    let pid = null;
+    const m = req.path.match(/^\/projects\/([^/?]+)/);
+    if (m) pid = decodeURIComponent(m[1]);
+    else if (req.query.project) pid = String(req.query.project);
+    else {
+      const r = req.path.match(/^\/(units|forms|defects|cases)\/([^/?]+)/);
+      if (r && r[2] !== 'new') {
+        const { q } = await import('./db.js');
+        const [row] = await q(`SELECT project_id FROM ${RECORD[r[1]]} WHERE id=@id`, { id: decodeURIComponent(r[2]) });
+        if (row) pid = row.project_id;
+      }
+    }
+    if (pid && !allowed.has(String(pid))) return deny();
+    next();
   } catch (e) { next(e); }
 }
